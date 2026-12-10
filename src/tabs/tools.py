@@ -1,4 +1,4 @@
-"""
+r"""
 RetroBridge Tab — Standalone Utility Tools (ROM Lists Exporter, Collection Builder & Importer)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)

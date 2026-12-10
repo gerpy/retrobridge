@@ -1,4 +1,4 @@
-"""
+r"""
 RetroBridge Tab — Curation Audits (Coverage, Modular Arcade Parity, Unified Duplicates, Hygiene)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
