@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 # Application version and minimum supported RomM backend release
-APP_VERSION = "0.9.1"
+APP_VERSION = "0.9.2"
 MIN_ROMM_VERSION = (5, 5, 2)
 USER_AGENT = f"retrobridge/{APP_VERSION}"
 

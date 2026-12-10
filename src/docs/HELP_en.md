@@ -1,6 +1,6 @@
 # RetroBridge — User Guide
 
-Version 0.9.1 · Author / Credits: **Tokumeino** *(vibe-coded with Gemini)*
+Version 0.9.2 · Author / Credits: **Tokumeino** *(vibe-coded with Gemini)*
 
 ---
 
@@ -8,37 +8,37 @@ Version 0.9.1 · Author / Credits: **Tokumeino** *(vibe-coded with Gemini)*
 
 RetroBridge bridges your central **RomM** library on a NAS and your emulation handhelds or consoles through a clean **3-step workflow**:
 
-1. **Curate in RomM:** organize your master ROMs (`ROMs/Master`), BIOS firmwares, platforms, and manual or smart collections in a single place.
-2. **Project to intermediate NAS folders (`Projection from RomM`):** build tailored views per console inside `ROMs/Projections/<Target>` and `BIOS/Projections/<Target>` without duplicating gigabytes of ROMs, using **zero-copy hardlinks** (ROMs) and **MD5-verified copies** (BIOS).
+1. **Curate in RomM:** organize your master ROMs (`ROMs/Master`), BIOS firmwares (`BIOS/Master`), platforms, and manual or smart collections in a single place.
+2. **Project to intermediate NAS folders (`Projection from RomM`):** build tailored views per console inside `ROMs/Projections/<Target>` and `BIOS/Projections/<Target>`. ROMs use **zero-copy hardlinks** (zero duplicated gigabytes), while BIOS files are **copied via RomM's API with MD5 verification** (not hardlinked, leaving `BIOS/Master` untouched).
 3. **Deploy incrementally to your consoles (`Deploy to Console`):** push each projected folder from the NAS to the target console over **SFTP (`rclone`)**, while preserving console-local files (artwork, gamelists, saves, native OS folders).
 
 *Tip: for the initial bulk fill of a large microSD card (hundreds of GB), copy the projected folder once via a USB card reader; use SFTP Push afterwards for fast incremental updates.*
 
 ---
 
-## 2. Feature List (v0.9.1)
+## 2. Feature List (v0.9.2)
 
-- **Lightweight, database-free architecture:** flat JSON presets (`/data/presets/`), isolated secrets (`/data/`), and zero-copy ROM hardlinks on a shared volume.
+- **Lightweight, database-free architecture:** flat JSON presets (`/data/presets/`), isolated secrets (`/data/`), pure Python 3.12 stdlib + `rclone`, and zero-copy ROM hardlinks on a shared volume.
 - **Native RomM `>= 5.5.2` compliance:** direct support for emulator-family arcade platforms (`fbneo`, `fba`, `mame`, `mame-advmame`, `neogeomvs`, `neogeoaes`, `arcade`), lightweight catalog fetches (`with_provider_metadata=false`), and minimum-version checking in the Health Audit.
 - **Multi-platform arcade routing & homonyms:** automatic discovery of arcade subfolders (`Master/fbneo/cps1`, `Master/fba/neogeo`, `Master/mame/mame2003plus`...), automatic per-system console directory routing (`cps1`/`CPS1`, `neogeo`/`NEOGEO`, `fbneo`/`FBNEO`, `MAME2003PLUS`), priority ordering, deduplication, and per-file homonym overrides.
 - **Boolean collection filtering (DNF):** platform selection (Step A) combined with `OR` blocks of `AND` / `NOT` RomM collection conditions (Step B).
 - **Multi-disc `.m3u` layouts:** choose between flat, subfolder (all files, with optional `.m3u` suffix for ES-DE), or `.m3u` at root + discs in `.MULTI`.
-- **Fast BIOS projection & multi-emulator variants:** downloads from RomM's API with an `(size, mtime, md5)` manifest cache in `.retrobridge-bios-manifest.json`, plus per-file rename (`slug/file -> target`) and exclude (`-`) rules in `bios-*.tsv`.
-- **Guarded incremental SFTP Push (`rclone`):** dual LAN / Tailscale WAN endpoints with independent `--bwlimit`, obscured isolated passwords, 3-layer exclusions, SFTP connectivity + sentinel test, `--dry-run` preview with red deletion alert, `--delete-after` (ROMs), `rclone copy` (BIOS), and `--max-delete`.
-- **Built-in mapping & protection editor:** create, edit, copy, or delete `roms-*.tsv`, `bios-*.tsv`, and `[pack]` rules in `protected-dirs.txt`.
+- **MD5-verified BIOS projection (API copies, not hardlinked):** downloads firmwares from RomM's API into `BIOS/Projections/<Target>` with an `(size, mtime, md5)` manifest cache in `.retrobridge-bios-manifest.json`, plus per-file rename (`slug/file -> target`) and exclude (`-`) rules in `bios-*.tsv`.
+- **Guarded incremental SFTP Push (`rclone`):** dual LAN / Tailscale WAN endpoints with independent `--bwlimit`, obscured isolated passwords, 3-layer case-insensitive exclusions, SFTP connectivity + sentinel test, `--dry-run` preview with red deletion alert, `--delete-after` (ROMs), `rclone copy` (BIOS), and `--max-delete`.
+- **Built-in mapping & protection editor:** 7 bundled OS families seeded once via `.seeded.json` (never overwritten on updates), plus full editing of `roms-*.tsv`, `bios-*.tsv`, and `[pack]` rules in `protected-dirs.txt` with one-click default restoration.
 - **Tools Tab — List Export (.txt / .tsv):** extract quote-free human-readable `.txt` lists (`[platform/subfolder] rom | game`, default) or 4-column `.tsv` files directly from RomM (selected platforms, platforms ∩ collection, and set operations A \ B, B \ A, A ∩ B, A ∪ B) with editorial arcade `.zip` variant merging, standardized lowercase hyphenated filenames, saved custom names, and direct local folder overwrite.
-- **Tools Tab — Set-Based Collections:** create brand-new RomM manual collections from hierarchical nested `AND` / `OR` / `NOT` collection groups, with read-only preview and strictly additive calls using your configured `ROMM_API_TOKEN` (`collections.write` scope) `POST /api/collections` + `POST /api/collections/{id}/roms` calls (zero modifications or deletions).
+- **Tools Tab — Set-Based Collections:** create brand-new RomM manual collections from hierarchical nested `AND` / `OR` / `NOT` collection groups, with read-only preview and strictly additive API calls (`POST /api/collections` and `POST /api/collections/{id}/roms` using `ROMM_API_TOKEN` with `collections.write` scope — zero modifications or deletions).
 - **Tools Tab — Collection Import:** load or paste a `.txt` / `.tsv` list (requiring an explicit `[platform]` prefix to prevent multi-platform filename collisions while keeping `| Game Title` optional), verify every file strictly against existing RomM ROMs (zero ghost entries), and create a brand-new manual collection.
-- **Tools Tab — Curation Audits (4 read-only audits):** **Coverage & Orphans** (uncollected, unprojected, RomM ghosts, unindexed disk files), **Modular Arcade Parity** (dynamic Group A vs Group B checkboxes over real `Master/` subfolders, probable renames, subfolder mismatches, BIOS/ZIP header checks), **Unified Duplicates** (languages/regions/revisions, No-Intro original + `[T-En]`/`[Hack]` pairs, internal arcade duplicates, cross-platform ports), and **Catalog Hygiene** (50/60 Hz PAL home consoles, `.m3u`/`.cue` multi-disc health, unidentified entries), all filterable by RomM collection with auto-suffixed `.txt` exports and audit collection creation.
-- **Operations & CLI:** global single-process lock (`409 Conflict`), automatic browser reload reconnection, cooperative cancellation, emergency reset, 8-point Health Audit, rotating logs, EN / ES / FR UI, and CLI / cron runner (`scripts/project.py`).
+- **Tools Tab — Curation Audits (4 read-only audits):** **Coverage & Orphans** (uncollected, unprojected, RomM ghosts, unindexed disk files), **Modular Arcade Parity** (dynamic Group A vs Group B checkboxes over real `Master/` subfolders, probable renames, subfolder mismatches, BIOS/ZIP header checks), **Unified Duplicates** (languages/regions/revisions, No-Intro original + `[T-En]`/`[Hack]` pairs, internal arcade duplicates, cross-platform ports), and **Catalog Hygiene** (50/60 Hz PAL home consoles, `.m3u`/`.cue` multi-disc health, unidentified entries), all filterable by RomM collection where applicable, with auto-suffixed `.txt` exports and audit collection creation.
+- **Operations & CLI:** global single-process lock (`409 Conflict`), automatic browser reload reconnection, cooperative cancellation, emergency reset, 8-point Health Audit, rotating logs, EN / ES / FR UI, and CLI / cron runner (`/scripts/project.py`).
 
 ---
 
 ## 3. Prerequisites (Essentials)
 
-- **RomM `>= 5.5.2` server** ([romm.app](https://romm.app) · [GitHub rommapp/romm](https://github.com/rommapp/romm)) reachable from the container (`ROMM_URL` in `.env`) with a **Client API Token** (`platforms.read`, `roms.read`, `firmware.read`, `collections.read`, plus `collections.write` if using the Collection Builder).
+- **RomM `>= 5.5.2` server** ([romm.app](https://romm.app) · [GitHub rommapp/romm](https://github.com/rommapp/romm)) reachable from the container (`ROMM_URL` in `.env`) with a **Client API Token** (`platforms.read`, `roms.read`, `firmware.read`, `collections.read`, plus `collections.write` if creating collections from the Tools or Audit tabs).
 - **Multi-platform arcade folder structure (if you separate CPS1/2/3, Neo Geo, MAME, etc.):** RomM `5.5+` groups arcade sets by emulator family (`fbneo`, `fba`, `mame`, `neogeomvs`) and no longer treats `cps1`/`cps2`/`cps3` as standalone platforms. To keep system subfolders while letting RomM scan every game cleanly, **you must declare multi-depth `filesystem.structure` templates in RomM's `config.yml`** — see **Appendix A** at the end of this guide.
-- **Shared volume for hardlinks:** `ROMs/Master` and `ROMs/Projections` must live on the same filesystem mount (`/roms`) so `os.link()` works without copying data.
+- **Shared volume for ROM hardlinks:** `ROMs/Master` and `ROMs/Projections` must live on the same filesystem mount (`/roms`) so `os.link()` works without copying data. *(BIOS files are copied via the RomM API and do not require hardlinks.)*
 - **Active SSH / SFTP server on each console** for deployment (and optionally hardened **Tailscale** for remote WAN pushes) — see **Appendix B**.
 
 ---
@@ -47,17 +47,17 @@ RetroBridge bridges your central **RomM** library on a NAS and your emulation ha
 
 This unified tab manages both **ROMs Projection** (`project-rom-*.json`, blue card) and **BIOS Projection** (`project-bios-*.json`, green card) in the left sidebar.
 
-### ROMs Projection
-- **Target & OS Mapping:** pick the `roms-*.tsv` table matching your target frontend (`ES-DE`, `Spruce OS`, `OnionOS`, `muOS`) and set the output folder under `ROMs/Projections/`.
+### ROMs Projection (Zero-Copy Hardlinks)
+- **Target & OS Mapping:** pick the `roms-*.tsv` table matching your target frontend (`ES-DE / RetroArch`, `Spruce OS`, `OnionOS`, `muOS`, `KNULLI / Batocera`, `ArkOS / ROCKNIX`, `MinUI / NextUI`) and set the output folder under `ROMs/Projections/`.
 - **Multi-Disc Layout:** choose between **Flat**, **Subfolder (all files)** (optional `.m3u` folder suffix for ES-DE), or **`.m3u` at root + discs in subfolder** (`.MULTI` default).
 - **Step A (Platforms):** include only checked platforms or all except checked ones.
 - **Step B (Collections — DNF logic):** combine `OR` blocks of `AND` / `NOT` collection conditions, scoped to Step A platforms or across the full catalog.
 - **Step C (Arcade sources & homonyms):** pick which subfolders to project per RomM 5.5+ arcade platform (`fbneo`, `fba`, `mame`, `neogeomvs`...), configure priority order, and set per-file overrides.
 - **Step D (Protected folder packs):** all packs from `/data/protected-dirs.txt` are active by default; check a pack only to disable it on a specific preset.
-- **Simulate & Apply:** **Simulate (Dry-Run)** previews exact additions, updates, and deletions; **Apply** writes hardlinks, `.m3u` playlists, `.retrobridge-manifest.json`, and `<Target>.tsv`.
+- **Simulate & Apply:** **Simulate (Dry-Run)** previews exact additions, updates, and deletions; **Apply** writes zero-copy hardlinks, `.m3u` playlists, `.retrobridge-manifest.json`, and `<Target>.tsv`.
 
-### BIOS Projection
-- Downloads firmwares from RomM's API, verifies MD5 checksums via `.retrobridge-bios-manifest.json`, routes subfolders via `bios-*.tsv` (or flat), and exports `<Target>.tsv`.
+### BIOS Projection (MD5-Verified API Copies)
+- Downloads firmwares directly from RomM's API into `BIOS/Projections/<Target>` (files are **copied, not hardlinked**, and `BIOS/Master` is never touched), verifies MD5 checksums via `.retrobridge-bios-manifest.json`, routes subfolders via `bios-*.tsv` (or flat), and exports `<Target>.tsv`.
 - **Native RomM `5.5+` routing & `slug/file` rules:** place arcade BIOS archives under their standard filenames (`decocass.zip`, `pgm.zip`, `neogeo.zip`…) directly inside `BIOS/Master/fbneo/`, `BIOS/Master/fba/`, `BIOS/Master/mame/`, or `BIOS/Master/neogeomvs/`. The `bios-*.tsv` tables route or exclude (`-`) each platform cleanly, while `slug/file` rules remain available for single-folder exceptions (e.g. `neo-geo-cd/neocdz-fbneo.zip` → `fbneo/neocdz.zip`, or `nds/dsi_*.bin` → `-`).
 
 ---
@@ -68,14 +68,14 @@ The sidebar separates **ROMs Deploy** (`deploy-rom-*.json`, blue) and **BIOS Dep
 
 - **Copy vs Copy for BIOS / ROMs:** **Copy** duplicates a target of the same kind; **Copy for BIOS** (or **for ROMs**) preserves endpoints, username, and the server-side password while clearing the remote path and exclusions and switching BIOS defaults safely to **`rclone copy`**.
 - **Dual Endpoints (LAN / Tailscale WAN):** one-click switch between LAN and Tailscale WAN with independent port and `--bwlimit`.
-- **3-Layer Exclusions:** system files + active `protected-dirs.txt` packs (on root ROM pushes) + editable per-console exclusions with preset templates.
+- **3-Layer Case-Insensitive Exclusions:** system files + active `protected-dirs.txt` packs (on root ROM pushes) + editable per-console exclusions with preset templates. `--delete-excluded` is never passed to `rclone`.
 - **Guardrails:** **Test SFTP** (with optional sentinel folder), **Simulate (`--dry-run`)** with red deletion banner, `--delete-after` default for ROMs, `rclone copy` recommended for BIOS, and `--max-delete`.
 
 ---
 
 ## 6. Tab 3 — OS Mappings & Protected Folders
 
-- **ROMs (`roms-*.tsv`) and BIOS (`bios-*.tsv`) mappings:** 7 bundled OS profiles (`ES-DE / RetroArch`, `Spruce OS`, `OnionOS`, `muOS`, `KNULLI / Batocera`, `ArkOS / ROCKNIX`, `MinUI / NextUI`) — create (**+ New**), edit, duplicate (**Copy**), or delete tables.
+- **ROMs (`roms-*.tsv`) and BIOS (`bios-*.tsv`) mappings:** 7 bundled OS profiles (`ES-DE / RetroArch`, `Spruce OS`, `OnionOS`, `muOS`, `KNULLI / Batocera`, `ArkOS / ROCKNIX`, `MinUI / NextUI`) are seeded once from `src/defaults/mappings/` into `/data/mappings/` and tracked in `.seeded.json`. Your edits and deletions are preserved across `git pull` updates, and bundled tables offer a **Restore default** button. Create (**+ New**), edit, duplicate (**Copy**), or delete tables directly in the UI.
 - **Protected ROM folders (`protected-dirs.txt`, at the bottom of the ROMs Mappings card):** protects **top-level non-RomM folders** (e.g. `android*`, `emulators`, `gamenative`, `PORTS`) during ROM projections and is inherited as `/<folder>/**` on root ROM SFTP pushes. Distinct from **Local console exclusions** (Tab 2), which protect **console-generated files inside ROM folders** (e.g. `Imgs/**`, `gamelist.xml`, `*.srm`, `.res/**`).
 
 ---
@@ -112,7 +112,7 @@ This tab hosts standalone utilities grouped into two sidebar cards: **Collection
 
 - **Safe Execution:** single active job at a time (`409 Conflict`), automatic browser reload reconnection with progress, `XmYYs` timer, and **Stop** button.
 - **Recovery Controls:** **Purge temp files & history** cleans `.tmp` files and finished job history; **Force reset** terminates stuck processes and clears all locks.
-- **8-Point Health Audit & Logs:** verifies RomM (`>= 5.5.2`), permissions, hardlinks, mappings, arcade sources, presets, projection integrity, and `rclone`, plus `/data/retrobridge.log` inspection and download.
+- **8-Point Health Audit & Logs:** verifies RomM (`>= 5.5.2`), permissions, hardlinks, active mappings coverage, arcade sources, presets, projection integrity, and `rclone`, plus `/data/retrobridge.log` inspection and download.
 
 ---
 
@@ -167,11 +167,11 @@ filesystem:
       - roms/{platform}/{romset}/{game}
 ```
 
-*Note on `neogeo.zip` BIOS (RetroArch):* in `mappings/bios-retroarch.tsv`, both `fbneo` and `neogeomvs` target `fbneo/`. Avoid placing `neogeo.zip` in both `BIOS/Master/fbneo/` and `BIOS/Master/neogeomvs/` when both platforms are checked on the same BIOS preset to prevent a collision on `fbneo/neogeo.zip`.
+*Note on `neogeo.zip` BIOS (RetroArch):* in `/data/mappings/bios-retroarch.tsv`, both `fbneo` and `neogeomvs` target `fbneo/`. Avoid placing `neogeo.zip` in both `BIOS/Master/fbneo/` and `BIOS/Master/neogeomvs/` when both platforms are checked on the same BIOS preset to prevent a collision on `fbneo/neogeo.zip`.
 
 ### Appendix B — Console SSH / SFTP Setup & Hardened Tailscale WAN Deployment
 
-- **Linux handhelds & terminals** (Spruce OS, OnionOS, muOS, Linux): enable the built-in SSH/SFTP service in network settings (or start `sshd` on Linux).
+- **Linux handhelds & terminals** (Spruce OS, OnionOS, muOS, KNULLI / Batocera, ArkOS / ROCKNIX, Linux): enable the built-in SSH/SFTP service in network settings (or start `sshd` on Linux).
 - **Android handhelds:** install **Termux** + `openssh` (optionally with **Termux:Boot** to auto-start `sshd`, unrestricted battery, and `termux-wake-lock`), or enable the built-in SFTP server in **MiXplorer**.
 - **Remote (WAN) deployment via Tailscale:** configure your console's Tailscale IP (`100.x.y.z`) as the secondary endpoint to deploy remotely without opening router ports. Always harden Tailscale instead of leaving full bidirectional access — key search terms:
   - **`Tailscale ACLs`**: allow only NAS → console traffic on the dedicated SFTP port.
@@ -180,22 +180,23 @@ filesystem:
 
 ### Appendix C — Storage Architecture, Flat Presets, Security & Customization
 
-- **Zero-copy hardlinks & NAS permissions:** `ROMs/Master` and `ROMs/Projections` must share the same `st_dev` (checked by Health Audit). RetroBridge never runs `chmod` so Synology ACLs stay intact; match the container's UID:GID (`user: "PUID:PGID"`, for example).
-- **Persistent files:**
+- **Zero-copy ROM hardlinks, API-copied BIOS & NAS permissions:** `ROMs/Master` and `ROMs/Projections` must share the same `st_dev` (checked by Health Audit) so `os.link()` works with zero duplicated bytes. BIOS files are downloaded via RomM's API as verified copies into `BIOS/Projections/` rather than hardlinked. RetroBridge never runs `chmod` so NAS ACLs (e.g. Synology) stay intact; match the container's UID:GID (`PUID`/`PGID` in `.env`).
+- **Persistent files (all under `/data`):**
   - `/data/presets/*.json`: flat presets with locked prefixes (`project-rom-*`, `project-bios-*`, `deploy-rom-*`, `deploy-bios-*`).
+  - `/data/mappings/*.tsv` + `.seeded.json`: user-editable OS mapping tables seeded once from `src/defaults/mappings/` (`/app/defaults/mappings/` inside the container).
   - `/data/deploy-secrets.json`: SFTP passwords obscured via `rclone obscure -` on `stdin`, never exposed in presets or API responses, injected only via `RCLONE_SFTP_PASS`.
-  - `/data/protected-dirs.txt`: `[pack]` folder protection rules (auto-seeded from `app/config/protected-dirs.default.txt`).
+  - `/data/protected-dirs.txt`: `[pack]` folder protection rules (auto-seeded from `src/defaults/protected-dirs.default.txt`).
   - `/data/jobs-state.json`: persisted active job state for browser reload reconnection.
-  - `/data/tools-config.json`: persisted Tools tab preferences (ROM Lists exporter & Collection Builder).
+  - `/data/tools-config.json`: persisted Tools tab preferences (List Export & Collection Builder).
   - `/data/retrobridge.log`: rotating 512 KB diagnostic log.
-- **Local folder overwrite in Tools (File System Access API):** picking a local folder and overwriting files directly relies on `window.showDirectoryPicker` and browser IndexedDB, requiring **HTTPS** (e.g. Synology Reverse Proxy) or `localhost` on a supported browser (Chromium/Edge, or Brave with `brave://flags/#file-system-access-api`). Over plain HTTP or Firefox/Safari, RetroBridge automatically falls back to standard browser downloads (and a `.zip` archive for *Download all*).
-- **App customization:** UI and backend translations live in `app/config/translations.json`; SFTP exclusion templates live in `app/config/deploy-templates.json`.
+- **Local folder overwrite in Tools (File System Access API):** picking a local folder and overwriting files directly relies on `window.showDirectoryPicker` and browser IndexedDB, requiring **HTTPS** (e.g. reverse proxy) or `localhost` on a supported browser (Chromium/Edge, or Brave with `brave://flags/#file-system-access-api`). Over plain HTTP or Firefox/Safari, RetroBridge automatically falls back to standard browser downloads (and a `.zip` archive for *Download all*).
+- **App customization:** UI and backend translations live in `src/config/translations.json`; SFTP exclusion templates live in `src/config/deploy-templates.json`.
 
 ### Appendix D — Command-Line & Cron Execution
 
-Use `scripts/project.py` to automate projections and health audits from SSH or your NAS task scheduler:
+Use `/scripts/project.py` to automate projections and health audits from SSH or your NAS task scheduler:
 
-```text
+```bash
 docker exec retrobridge python3 /scripts/project.py --audit --lang en
 docker exec retrobridge python3 /scripts/project.py --list
 docker exec retrobridge python3 /scripts/project.py project-rom-my-handheld --lang en
