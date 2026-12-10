@@ -1,0 +1,59 @@
+# romm_slug	target_subdir	category
+3do	.	bios
+amiga	.	bios
+amiga-cd32	.	bios
+arcade	fbneo	bios
+atari-st	.	bios
+atari5200	.	bios
+atari8bit	.	bios
+atomiswave	dc	bios
+colecovision	.	bios
+dc	dc	bios
+fba	-	bios
+fbneo	fbneo	bios
+fds	.	bios
+gamegear	.	bios
+gb	.	bios
+gba	.	bios
+gbc	.	bios
+genesis	.	bios
+intellivision	.	bios
+lynx	.	bios
+mame	mame	bios
+mame-advmame	mame	bios
+msx	.	bios
+msx2	.	bios
+n64	.	bios
+naomi	dc	bios
+nds	.	bios
+neo-geo-cd	neocd	bios
+neo-geo-cd/neocdz-fba2012.zip	-	bios
+neo-geo-cd/neocdz-fbneo.zip	fbneo/neocdz.zip	bios
+neogeoaes	fbneo	bios
+neogeomvs	fbneo	bios
+nes	.	bios
+nintendo-dsi	.	bios
+odyssey-2	.	bios
+pc-9800-series	np2kai	bios
+pc-fx	.	bios
+philips-cd-i	same_cdi/bios	bios
+pico	-	bios
+ps2	pcsx2/bios	bios
+psp	PPSSPP	bios
+psx	.	bios
+saturn	.	bios
+segacd	.	bios
+sharp-x68000	keropi	bios
+sms	.	bios
+snes	.	bios
+sufami-turbo	.	bios
+supergrafx	.	bios
+switch	-	bios
+tg16	.	bios
+turbografx-cd	.	bios
+x1	xmil	bios
+
+# RomM >= 5.5.2 BIOS routing for RetroArch (system/ directory).
+# Place standard arcade BIOS filenames (decocass.zip, pgm.zip, qsound.zip, neogeo.zip...)
+# directly in BIOS/Master/fbneo/, BIOS/Master/mame/, BIOS/Master/neogeomvs/ (fba is excluded here).
+# Tip: '.' = root, '-' = exclude, 'slug/file.ext' -> 'sub/newname.ext' or './newname.ext' to rename.

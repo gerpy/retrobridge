@@ -1,0 +1,49 @@
+# romm_slug	target_dir	category
+amiga	Amiga (PUAE)	computer
+arcade	Arcade (FBN)	arcade
+atari2600	Atari 2600 (A2600)	console
+colecovision	ColecoVision (COL)	console
+cps1	Capcom Play System 1 (CPS1)	arcade
+cps2	Capcom Play System 2 (CPS2)	arcade
+cps3	Capcom Play System 3 (CPS3)	arcade
+dc	Sega Dreamcast (DC)	console
+fba	FinalBurn Alpha (FBA)	arcade
+fbneo	FinalBurn Neo (FBN)	arcade
+fds	Famicom Disk System (FDS)	console
+gamegear	Sega Game Gear (GG)	handheld
+gb	Game Boy (GB)	handheld
+gba	Game Boy Advance (GBA)	handheld
+gbc	Game Boy Color (GBC)	handheld
+genesis	Sega Genesis (MD)	console
+lynx	Atari Lynx (LYNX)	handheld
+mame	MAME (MAME)	arcade
+mame-advmame	MAME (MAME)	arcade
+n64	Nintendo 64 (N64)	console
+nds	Nintendo DS (NDS)	handheld
+neo-geo-cd	Neo Geo CD (NEOCD)	console
+neo-geo-pocket	Neo Geo Pocket (NGP)	handheld
+neo-geo-pocket-color	Neo Geo Pocket Color (NGPC)	handheld
+neogeoaes	Neo Geo (NG)	arcade
+neogeomvs	Neo Geo (NG)	arcade
+nes	Nintendo Entertainment System (FC)	console
+pico	PICO-8 (P8)	fantasy
+pokemon-mini	Pokemon mini (PKM)	handheld
+psp	PlayStation Portable (PSP)	handheld
+psx	Sony PlayStation (PS)	console
+saturn	Sega Saturn (SAT)	console
+sega32	Sega 32X (32X)	console
+segacd	Sega CD (MD)	console
+sfam	Super Nintendo Entertainment System (SFC)	console
+sg1000	Sega SG-1000 (SG1000)	console
+sms	Sega Master System (SMS)	console
+snes	Super Nintendo Entertainment System (SFC)	console
+supergrafx	SuperGrafx (SGFX)	console
+tg16	TurboGrafx-16 (PCE)	console
+turbografx-cd	TurboGrafx-CD (PCE)	console
+virtualboy	Virtual Boy (VB)	handheld
+wonderswan	WonderSwan (WS)	handheld
+wonderswan-color	WonderSwan Color (WSC)	handheld
+
+# MinUI / NextUI ROM folder layout (/Roms/<Display Name> (<TAG>)/ — github.com/LoveRetro/NextUI).
+# Only the pak tag in parentheses matters to MinUI/NextUI; edit display names freely.
+# Note: Sega CD uses (MD) and TurboGrafx-CD uses (PCE) in standard MinUI base paks.

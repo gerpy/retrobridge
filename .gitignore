@@ -4,9 +4,9 @@
 !.env.template
 
 # Persistent runtime data (presets, user mappings, secrets, logs, job state)
-data/
-presets/
-mappings/
+/data/
+/presets/
+/mappings/
 
 # Python artifacts
 __pycache__/

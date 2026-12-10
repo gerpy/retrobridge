@@ -1,0 +1,39 @@
+# romm_slug	target_subdir	category
+arcade	FBN	bios
+dc	dc	bios
+fba	FBA	bios
+fbneo	FBN	bios
+fds	FC	bios
+gamegear	GG	bios
+gb	GB	bios
+gba	GBA	bios
+gbc	GBC	bios
+genesis	MD	bios
+lynx	LYNX	bios
+mame	MAME	bios
+mame-advmame	MAME	bios
+naomi	dc	bios
+nds	NDS	bios
+neo-geo-cd	NEOCD	bios
+neo-geo-pocket	NGP	bios
+neo-geo-pocket-color	NGPC	bios
+neogeoaes	NG	bios
+neogeomvs	NG	bios
+nes	FC	bios
+pico	-	bios
+pokemon-mini	PKM	bios
+ps2	-	bios
+psp	PSP	bios
+psx	PS	bios
+saturn	SAT	bios
+segacd	MD	bios
+sms	SMS	bios
+snes	SFC	bios
+supergrafx	SGFX	bios
+switch	-	bios
+tg16	PCE	bios
+turbografx-cd	PCE	bios
+
+# MinUI / NextUI BIOS layout (/Bios/<TAG>/ — case-sensitive pak subfolders).
+# Core examples: FC/disksys.rom, GB/gb_bios.bin, GBC/gbc_bios.bin, GBA/gba_bios.bin,
+# MD/bios_CD_*.bin, PS/psxonpsp660.bin, PCE/syscard3.pce, PKM/bios.min, dc/dc_boot.bin.

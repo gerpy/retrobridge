@@ -1,0 +1,57 @@
+# romm_slug	target_subdir	category
+3do	.	bios
+amiga	.	bios
+amiga-cd32	.	bios
+arcade	.	bios
+atari-st	.	bios
+atari5200	.	bios
+atari8bit	.	bios
+colecovision	.	bios
+fba	.	bios
+fbneo	-	bios
+fds	.	bios
+gamegear	.	bios
+gb	.	bios
+gba	.	bios
+gbc	.	bios
+genesis	.	bios
+intellivision	.	bios
+lynx	.	bios
+mame	mame2003-plus	bios
+mame-advmame	mame	bios
+msx	.	bios
+msx2	.	bios
+n64/64DD_IPL.bin	-	bios
+nds	.	bios
+nds/dsi_bios7.bin	-	bios
+nds/dsi_bios9.bin	-	bios
+nds/dsi_firmware.bin	-	bios
+nds/dsi_nand.bin	-	bios
+neo-geo-cd	neocd	bios
+neo-geo-cd/neocdz-fba2012.zip	neocd/neocdz.zip	bios
+neo-geo-cd/neocdz-fbneo.zip	-	bios
+neogeoaes	-	bios
+neogeomvs	-	bios
+nes	.	bios
+nintendo-dsi	-	bios
+odyssey-2	.	bios
+pc-9800-series	np2kai	bios
+pc-fx	.	bios
+pico	-	bios
+ps2	-	bios
+psx	.	bios
+segacd	.	bios
+sharp-x68000	keropi	bios
+sms	.	bios
+snes	.	bios
+sufami-turbo	.	bios
+supergrafx	.	bios
+switch	-	bios
+tg16	.	bios
+turbografx-cd	.	bios
+x1	xmil	bios
+
+# RomM >= 5.5.2 BIOS routing for OnionOS (/BIOS/ flat via '.', plus neocd/, xmil/, np2kai/, keropi/).
+# Arcade uses BIOS/Master/fba/ -> '.' (including neogeo.zip) and BIOS/Master/mame/ -> 'mame2003-plus/'.
+# fbneo, neogeomvs, neogeoaes, and DSi files are excluded ('-') to avoid collisions with FBA 2012.
+# (If you do not keep a neogeo.zip in BIOS/Master/fba/, switch neogeomvs from '-' to '.'.)
