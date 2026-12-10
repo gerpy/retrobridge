@@ -4,6 +4,8 @@
 
 RetroBridge is a lightweight, database-free, Dockerized Web UI and CLI companion for **RomM (`>= 5.5.2`)**. It projects zero-copy hardlinked ROM trees and MD5-verified BIOS folders for multiple retro handhelds, deploys them over SFTP (`rclone`), and provides read-only curation audits and safe RomM collection tools.
 
+![RetroBridge Web UI demo showing RomM projection presets, SFTP deployment, OS mappings, and curation audits](docs/assets/retrobridge-demo.gif)
+
 ---
 
 ## Key Features
