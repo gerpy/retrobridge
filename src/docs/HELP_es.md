@@ -1,6 +1,6 @@
 # RetroBridge — Guía de uso
 
-Versión 0.9.0 · Autor / Créditos: **Tokumeino** *(vibe-coded with Gemini)*
+Versión 0.9.1 · Autor / Créditos: **Tokumeino** *(vibe-coded with Gemini)*
 
 ---
 
@@ -16,7 +16,7 @@ RetroBridge conecta tu biblioteca central **RomM** en un NAS con tus consolas de
 
 ---
 
-## 2. Lista de funciones (v0.9.0)
+## 2. Lista de funciones (v0.9.1)
 
 - **Ligero y sin base de datos:** presets JSON planos (`/data/presets/`), secretos aislados (`/data/`) y hardlinks sin copia en el mismo volumen.
 - **Compatibilidad nativa con RomM `>= 5.5.2`:** plataformas arcade por familia de emuladores (`fbneo`, `fba`, `mame`, `mame-advmame`, `neogeomvs`, `neogeoaes`, `arcade`), lectura optimizada del catálogo (`with_provider_metadata=false`) y comprobación de versión mínima en la auditoría.

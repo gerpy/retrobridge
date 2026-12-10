@@ -1,4 +1,4 @@
-# RetroBridge v0.9.0
+# RetroBridge v0.9.1
 
 **Author / Credits:** Tokumeino *(vibe-coded with Gemini)*
 
