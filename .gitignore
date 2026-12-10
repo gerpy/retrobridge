@@ -1,0 +1,33 @@
+# Local environment secrets and host paths
+.env
+.env.*
+!.env.template
+
+# Persistent runtime data (presets, user mappings, secrets, logs, job state)
+data/
+presets/
+mappings/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Release archives and temporary files
+*.zip
+*.log
+*.tmp
+
+# OS & NAS metadata noise
+.DS_Store
+Thumbs.db
+desktop.ini
+@eaDir/
+#recycle/
+
+# IDE directories
+.vscode/
+.idea/

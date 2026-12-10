@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<!--
+  RetroBridge v0.9.0 — Modular Responsive Web Dashboard
+
+  Author / Credits : Tokumeino (vibe-coded with Gemini)
+  Date             : 12/2026
+  Description      : Clean HTML skeleton loading /static/app.css and modular
+                     per-tab JavaScript files (/static/js/tab-*.js).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RetroBridge</title>
+<link rel="icon" href="/favicon.ico?v=090" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=153">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=153">
+<meta name="theme-color" content="#4338ca">
+<link rel="stylesheet" href="/static/app.css?v=153">
+</head>
+<body data-tab="projection" data-proj-kind="rom">
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <img src="/favicon.svg?v=153" alt="" class="brand-icon" width="26" height="26">
+      <h1>RetroBridge</h1>
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span id="rommStatus" class="status-pill status-warn">Connecting RomM…</span>
+      <span id="rommMeta" class="meta-line"></span>
+    </div>
+    <div class="header-actions">
+      <div class="lang-switch" id="langSwitch" role="group" aria-label="Language">
+        <button type="button" data-lang="en" class="active">EN</button>
+        <button type="button" data-lang="es">ES</button>
+        <button type="button" data-lang="fr">FR</button>
+      </div>
+      <button id="btnRefresh" class="btn-soft">Refresh RomM</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="projection"><span class="tab-swatch"></span><span id="navProjection">Projection from RomM</span></button>
+    <button class="tab-btn" data-tab="deploy"><span class="tab-swatch"></span><span id="navDeploy">Deploy to Console</span></button>
+    <button class="tab-btn" data-tab="mappings"><span class="tab-swatch"></span><span id="navMappings">OS Mappings</span></button>
+    <button class="tab-btn" data-tab="tools"><span class="tab-swatch"></span><span id="navTools">Tools</span></button>
+    <button class="tab-btn" data-tab="maintenance"><span class="tab-swatch"></span><span id="navMaintenance">Maintenance</span></button>
+    <button class="tab-btn" data-tab="help"><span class="tab-swatch"></span><span id="navHelp">Help</span></button>
+  </nav>
+
+  <div id="globalJobBanner" class="global-job-banner" aria-live="polite">
+    <div class="global-job-top">
+      <div class="global-job-info">
+        <span class="global-job-dot"></span>
+        <span id="globalJobLabel" class="global-job-label">Running…</span>
+        <span id="globalJobMsg" class="global-job-msg"></span>
+      </div>
+      <div class="global-job-actions">
+        <span id="globalJobPct" class="global-job-pct">0% · 0.0s</span>
+        <button type="button" id="btnGlobalJobView" class="btn-soft btn-sm">View</button>
+        <button type="button" id="btnGlobalJobStop" class="btn-danger btn-sm">Stop</button>
+      </div>
+    </div>
+    <div class="progress-track"><div id="globalJobBar" class="progress-bar" style="background:#ea580c;"></div></div>
+  </div>
+
+  <!-- ==================== TAB 1 : PROJECTION FROM ROMM (ROMs & BIOS) ==================== -->
+  <section id="tab-projection" class="tab-panel active">
+    <div class="split">
+      <aside class="sidebar-stack">
+        <div class="card">
+          <div class="card-head">
+            <h2 style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#2563eb;"></span>
+              <span id="lblRomPresetsTitle">ROMs Projection</span>
+            </h2>
+            <button id="btnNewRomPreset" class="btn-primary btn-sm">+ New</button>
+          </div>
+          <div id="romPresetList" class="sidebar-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#059669;"></span>
+              <span id="lblBiosPresetsTitle">BIOS Projection</span>
+            </h2>
+            <button id="btnNewBiosPreset" class="btn-primary btn-sm">+ New</button>
+          </div>
+          <div id="biosPresetList" class="sidebar-list"></div>
+        </div>
+      </aside>
+
+      <div>
+        <div id="projRomPane">
+        <div class="card">
+          <div class="card-head">
+            <h2 id="romEditorTitle">ROM Preset</h2>
+            <div class="btn-row">
+              <button id="btnSaveRom" class="btn-primary">Save</button>
+              <button id="btnCopyRom" class="btn-soft">Copy</button>
+              <button id="btnDryRom" class="btn-soft">Simulate (Dry-Run)</button>
+              <button id="btnApplyRom" class="btn-success">Apply</button>
+              <button id="btnDeleteRom" class="btn-danger">Delete</button>
+            </div>
+          </div>
+
+          <div class="deploy-type-banner type-rom">
+            <span id="projRomBannerText">ROMs Projection from RomM (project-rom-*)</span>
+            <span id="projRomBannerHint" style="font-weight:400; opacity:0.9;"></span>
+          </div>
+
+          <div class="grid-2">
+            <label class="field"><span id="lblRomId">Preset ID (JSON filename)</span>
+              <div class="input-prefix-group"><span class="input-prefix-tag">project-rom-</span><input type="text" id="romId" placeholder="my-handheld"></div>
+            </label>
+            <label class="field"><span id="lblRomName">Display name</span>
+              <input type="text" id="romName" placeholder="My Handheld">
+            </label>
+            <label class="field"><span id="lblRomMapping">ROMs Mapping (roms-*.tsv)</span>
+              <select id="romMapping"></select>
+            </label>
+            <label class="field"><span id="lblRomTarget">Target subfolder (under ROMs/Projections/)</span>
+              <input type="text" id="romTarget" placeholder="My Handheld">
+            </label>
+          </div>
+
+          <!-- Multi-disc -->
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title" id="lblMdTitle">Multi-disc Format (MULTI)</div>
+            </div>
+            <div class="md-options" id="mdOptions">
+              <label class="md-choice" data-md="flat">
+                <span><input type="radio" name="mdMode" value="flat"> <strong id="lblMdFlatTitle">All flat</strong></span>
+                <small id="lblMdFlatDesc"><code>.m3u</code> and discs directly inside <code>&lt;sys&gt;/</code></small>
+              </label>
+              <label class="md-choice" data-md="subdir_all">
+                <span><input type="radio" name="mdMode" value="subdir_all"> <strong id="lblMdSubAllTitle">Subfolder with .m3u &amp; discs</strong></span>
+                <small id="lblMdSubAllDesc"><code>.m3u</code> and discs inside <code>&lt;sys&gt;/&lt;Game&gt;/</code></small>
+              </label>
+              <label class="md-choice" data-md="m3u_root_subdir_discs">
+                <span><input type="radio" name="mdMode" value="m3u_root_subdir_discs"> <strong id="lblMdRootSubTitle">.m3u at root + disc subfolder</strong></span>
+                <small id="lblMdRootSubDesc"><code>.m3u</code> in <code>&lt;sys&gt;/</code>, discs in <code>&lt;sys&gt;/&lt;subfolder&gt;/</code></small>
+              </label>
+            </div>
+            <div id="mdSubdirWrap" style="margin-top:10px; display:none;">
+              <label class="field" style="max-width:280px;"><span id="lblMdSubdirInput">Disc subfolder name</span>
+                <input type="text" id="romMdSubdir" value=".MULTI" placeholder=".MULTI">
+              </label>
+            </div>
+            <div id="mdSuffixWrap" style="margin-top:10px; display:none;">
+              <label class="check-line">
+                <input type="checkbox" id="romMdSuffix">
+                <span id="lblMdSuffix">Append <code>.m3u</code> suffix to subfolder (recommended for ES-DE: <code>&lt;Game&gt;.m3u/</code>)</span>
+              </label>
+            </div>
+            <div style="margin-top:10px;">
+              <label class="check-line">
+                <input type="checkbox" id="romPrune">
+                <span id="lblRomPrune">Also delete unmanaged ROMs present in target folders (strict pruning)</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Step A -->
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title"><span class="step-badge">A</span> <span id="lblStepATitle">Selected platforms</span> <span id="romPlatCounter" class="pill pill-accent">0</span></div>
+              <div class="btn-row">
+                <div class="seg" id="romPlatMode">
+                  <button type="button" data-mode="include_only" id="btnRomModeInc">Only checked</button>
+                  <button type="button" data-mode="all_except" id="btnRomModeExc">All except checked</button>
+                </div>
+                <button type="button" id="btnRomPlatAll" class="btn-sm">Check all</button>
+                <button type="button" id="btnRomPlatNone" class="btn-sm">Uncheck all</button>
+              </div>
+            </div>
+            <div id="lblStepAHint" class="step-hint">Choose which RomM systems are eligible for this console projection.</div>
+            <div id="romPlatGrid" class="plat-grid"></div>
+          </div>
+
+          <!-- Step B -->
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title"><span class="step-badge">B</span> <span id="lblStepBTitle">RomM collection filter (OR blocks of AND / NOT conditions)</span></div>
+              <button type="button" id="btnAddBlock" class="btn-soft btn-sm">+ Add OR block</button>
+            </div>
+            <div id="lblStepBHint" class="step-hint">Optional: filter Step A systems by RomM collections. Leave empty to project every ROM of the selected platforms.</div>
+            <div id="dnfContainer"></div>
+            <div id="dnfFormula" class="formula-bar"></div>
+          </div>
+
+          <!-- Step C -->
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title"><span class="step-badge">C</span> <span id="lblStepCTitle">Arcade Sources (RomM 5.5+: fbneo, fba, mame, neogeomvs)</span></div>
+            </div>
+            <div id="lblStepCHint" class="step-hint">Select which arcade emulator subfolders to project (e.g. fbneo/cps1, fba/neogeo) and set homonym priority.</div>
+            <div id="arcadeQuickBar"></div>
+            <div id="arcadeContainer"></div>
+            <div class="arc-global">
+              <div>
+                <label class="check-line">
+                  <input type="checkbox" id="arcPropagate" checked>
+                  <span id="lblArcPropagate">Share collections across arcade variants (same .zip filename)</span>
+                </label>
+              </div>
+              <details style="margin-top:10px; padding-top:8px; border-top:1px solid var(--surface-3);" id="homonymsDetails">
+                <summary id="lblHomonymsSummary" style="cursor:pointer; font-weight:600; font-size:12.5px; color:var(--accent-text);">
+                  Manual overrides for arcade homonyms (optional)
+                </summary>
+                <div id="homonymsBody" style="margin-top:8px;"></div>
+              </details>
+            </div>
+          </div>
+
+          <!-- Step D -->
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title">
+                <span class="step-badge">D</span>
+                <span id="lblStepDTitle">Protected folder packs (protected-dirs.txt)</span>
+                <span id="romProtCounter" class="pill pill-accent">All active</span>
+              </div>
+              <button type="button" id="btnEditProtPacks" class="btn-soft btn-sm">Edit protected-dirs.txt</button>
+            </div>
+            <div id="lblStepDHint" class="hint" style="margin-bottom:8px;">
+              All protection packs are active by default. Check a pack only if you want to exclude it for this preset.
+            </div>
+            <div id="romProtGrid" class="prot-grid"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3 id="lblRomReportTitle">ROMs Projection Report</h3>
+            <div class="btn-row">
+              <span id="romReportBadges" class="meta-line">No run yet</span>
+              <a id="btnDownloadRomTsv" href="#" class="btn btn-soft btn-sm" style="display:none;" download>Download .tsv</a>
+            </div>
+          </div>
+          <div id="romProgressWrap" class="progress-wrap" aria-live="polite">
+            <div class="progress-head">
+              <span id="romProgressMsg" class="progress-msg">Starting…</span>
+              <div class="progress-right">
+                <span id="romProgressPct" class="progress-pct">0%</span>
+                <button type="button" id="btnStopRom" class="btn-danger btn-sm">Stop</button>
+              </div>
+            </div>
+            <div class="progress-track"><div id="romProgressBar" class="progress-bar"></div></div>
+          </div>
+          <pre id="romReport" class="report-pre">Click "Simulate (Dry-Run)" or "Apply".</pre>
+        </div>
+        </div>
+        <div id="projBiosPane" style="display:none;">
+        <div class="card">
+          <div class="card-head">
+            <h2 id="biosEditorTitle">BIOS Preset</h2>
+            <div class="btn-row">
+              <button id="btnSaveBios" class="btn-primary">Save</button>
+              <button id="btnCopyBios" class="btn-soft">Copy</button>
+              <button id="btnDryBios" class="btn-soft">Simulate (Dry-Run)</button>
+              <button id="btnApplyBios" class="btn-success">Apply</button>
+              <button id="btnDeleteBios" class="btn-danger">Delete</button>
+            </div>
+          </div>
+
+          <div class="deploy-type-banner type-bios">
+            <span id="projBiosBannerText">BIOS Projection from RomM (project-bios-*)</span>
+            <span id="projBiosBannerHint" style="font-weight:400; opacity:0.9;"></span>
+          </div>
+
+          <div class="grid-2">
+            <label class="field"><span id="lblBiosId">Preset ID (JSON filename)</span>
+              <div class="input-prefix-group"><span class="input-prefix-tag">project-bios-</span><input type="text" id="biosId" placeholder="my-handheld"></div>
+            </label>
+            <label class="field"><span id="lblBiosName">Display name</span>
+              <input type="text" id="biosName" placeholder="BIOS My Handheld">
+            </label>
+            <label class="field"><span id="lblBiosMapping">BIOS Mapping (bios-*.tsv)</span>
+              <select id="biosMapping"></select>
+            </label>
+            <label class="field"><span id="lblBiosTarget">Target subfolder (under BIOS/Projections/)</span>
+              <input type="text" id="biosTarget" placeholder="My Handheld">
+            </label>
+          </div>
+
+          <div style="margin-top:10px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <label class="check-line">
+              <input type="checkbox" id="biosPrune">
+              <span id="lblBiosPrune">Also delete unmanaged BIOS files in target folder (strict pruning)</span>
+            </label>
+            <span class="hint" id="lblBiosApiHint">Files are downloaded from RomM API (MD5-verified copy, outside <code>Master</code>).</span>
+          </div>
+
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title"><span class="step-badge">1</span> <span id="lblBiosStep1">Systems to project</span> <span id="biosPlatCounter" class="pill pill-accent">0</span></div>
+              <div class="btn-row">
+                <label class="check-line" style="font-size:12px;">
+                  <input type="checkbox" id="biosOnlyWithFw" checked>
+                  <span id="lblBiosOnlyFw">Show only systems with BIOS in RomM</span>
+                </label>
+                <div class="seg" id="biosPlatMode">
+                  <button type="button" data-mode="include_only" id="btnBiosModeInc">Only checked</button>
+                  <button type="button" data-mode="all_except" id="btnBiosModeExc">All except checked</button>
+                </div>
+                <button type="button" id="btnBiosPlatAll" class="btn-sm">Check all</button>
+                <button type="button" id="btnBiosPlatNone" class="btn-sm">Uncheck all</button>
+              </div>
+            </div>
+            <div id="lblBiosStep1Hint" class="step-hint">Select which RomM systems have their BIOS firmwares downloaded, MD5-verified, and mapped into BIOS/Projections.</div>
+            <div id="biosPlatGrid" class="plat-grid"></div>
+          </div>
+
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title" id="lblBiosPreviewTitle">Preview of BIOS files in RomM for selected systems</div>
+              <span id="biosPreviewCount" class="pill">0 files</span>
+            </div>
+            <div id="biosPreviewList" class="diag-details" style="max-height:170px;"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3 id="lblBiosReportTitle">BIOS Projection Report</h3>
+            <div class="btn-row">
+              <span id="biosReportBadges" class="meta-line">No run yet</span>
+              <a id="btnDownloadBiosTsv" href="#" class="btn btn-soft btn-sm" style="display:none;" download>Download .tsv</a>
+            </div>
+          </div>
+          <div id="biosProgressWrap" class="progress-wrap" aria-live="polite">
+            <div class="progress-head">
+              <span id="biosProgressMsg" class="progress-msg">Starting…</span>
+              <div class="progress-right">
+                <span id="biosProgressPct" class="progress-pct">0%</span>
+                <button type="button" id="btnStopBios" class="btn-danger btn-sm">Stop</button>
+              </div>
+            </div>
+            <div class="progress-track"><div id="biosProgressBar" class="progress-bar"></div></div>
+          </div>
+          <pre id="biosReport" class="report-pre">Click "Simulate (Dry-Run)" or "Apply".</pre>
+        </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 2 : DEPLOY TO CONSOLE (SFTP PUSH) ==================== -->
+  <section id="tab-deploy" class="tab-panel">
+    <div class="split">
+      <aside class="sidebar-stack">
+        <div class="card">
+          <div class="card-head">
+            <h2 style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#2563eb;"></span>
+              <span id="lblDeployRomPresetsTitle">ROMs Deploy</span>
+            </h2>
+            <button id="btnNewDeployRom" class="btn-primary btn-sm">+ New</button>
+          </div>
+          <div id="deployRomList" class="sidebar-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#059669;"></span>
+              <span id="lblDeployBiosPresetsTitle">BIOS Deploy</span>
+            </h2>
+            <button id="btnNewDeployBios" class="btn-primary btn-sm">+ New</button>
+          </div>
+          <div id="deployBiosList" class="sidebar-list"></div>
+        </div>
+      </aside>
+
+      <div>
+        <div id="deployRcloneWarn" class="deploy-warn-banner"></div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 id="deployEditorTitle">New SFTP Target</h2>
+            <div class="btn-row">
+              <button id="btnSaveDeploy" class="btn-primary">Save</button>
+              <button id="btnCopyDeploy" class="btn-soft">Copy</button>
+              <button id="btnConvertDeploy" class="btn-soft">Copy for BIOS</button>
+              <button id="btnTestDeploy" class="btn-soft">Test SFTP</button>
+              <button id="btnDryDeploy" class="btn-soft">Simulate (--dry-run)</button>
+              <button id="btnPushDeploy" class="btn-success">Push (Sync)</button>
+              <button id="btnDeleteDeploy" class="btn-danger">Delete</button>
+            </div>
+          </div>
+
+          <div id="deployTypeBanner" class="deploy-type-banner type-rom">
+            <span id="deployTypeBannerText">ROMs Deployment Target (deploy-rom-*)</span>
+            <span id="deployTypeBannerHint" style="font-weight:400; opacity:0.9;"></span>
+          </div>
+
+          <div class="grid-2">
+            <label class="field"><span id="lblDeployId">Target ID (JSON filename)</span>
+              <div class="input-prefix-group">
+                <span id="deployIdPrefix" class="input-prefix-tag">deploy-rom-</span>
+                <input id="deployId" type="text" placeholder="my-handheld">
+              </div>
+            </label>
+            <label class="field"><span id="lblDeployName">Display name</span>
+              <input id="deployName" type="text" placeholder="My Handheld">
+            </label>
+            <label class="field"><span id="lblDeploySrcPreset">Linked projection preset</span>
+              <select id="deploySrcPreset"></select>
+              <span id="deployResolvedSrc" class="hint"></span>
+            </label>
+            <label class="field"><span id="lblDeployRemote">Remote path on console</span>
+              <input id="deployRemote" type="text" placeholder="/storage/SDCARD_ID/ROMs">
+            </label>
+            <label class="field"><span id="lblDeploySentinel">Sentinel subfolder (optional)</span>
+              <input id="deploySentinel" type="text" placeholder="gb">
+            </label>
+            <label class="field"><span id="lblDeployUser">SFTP username</span>
+              <input id="deployUser" type="text" placeholder="sftp_user">
+            </label>
+            <label class="field" style="grid-column: 1 / -1;">
+              <span style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <span id="lblDeployPass">SFTP password (leave blank to keep current)</span>
+                <span id="deployPassBadge" class="status-pill status-warn" style="font-size:11px; padding:1px 7px;">No password saved</span>
+              </span>
+              <input id="deployPass" type="password" autocomplete="new-password" placeholder="••••••••">
+            </label>
+          </div>
+
+          <!-- Step A: Endpoints & Scope -->
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title"><span class="step-badge">A</span> <span id="lblDeployEpTitle">Connection &amp; Endpoints (LAN / Tailscale WAN)</span></div>
+            </div>
+            <div id="lblDeployEpHint" class="step-hint">Switch between LAN and Tailscale WAN endpoints; optionally restrict the SFTP push to a single system folder.</div>
+            <div class="endpoint-grid">
+              <div id="deployEpCardPrimary" class="endpoint-card active">
+                <div class="endpoint-head">
+                  <label class="check-line"><input type="radio" name="deployActiveEp" value="primary" checked> <strong id="lblDeployEpPrimary">Primary (LAN)</strong></label>
+                </div>
+                <div class="grid-3">
+                  <label class="field"><span id="lblDeployHost1">Host / IP</span><input id="deployHost1" type="text" placeholder="192.168.1.50"></label>
+                  <label class="field"><span id="lblDeployPort1">Port</span><input id="deployPort1" type="number" min="1" max="65535" value="22"></label>
+                  <label class="field"><span id="lblDeployBw1">Bandwidth limit</span><input id="deployBw1" type="text" placeholder=""></label>
+                </div>
+              </div>
+              <div id="deployEpCardSecondary" class="endpoint-card">
+                <div class="endpoint-head">
+                  <label class="check-line"><input type="radio" name="deployActiveEp" value="secondary"> <strong id="lblDeployEpSecondary">Secondary (Tailscale WAN)</strong></label>
+                </div>
+                <div class="grid-3">
+                  <label class="field"><span id="lblDeployHost2">Host / IP</span><input id="deployHost2" type="text" placeholder="100.64.0.10"></label>
+                  <label class="field"><span id="lblDeployPort2">Port</span><input id="deployPort2" type="number" min="1" max="65535" value="8022"></label>
+                  <label class="field"><span id="lblDeployBw2">Bandwidth limit</span><input id="deployBw2" type="text" placeholder="5M"></label>
+                </div>
+              </div>
+            </div>
+            <div style="margin-top:10px; max-width:340px;">
+              <label class="field"><span id="lblDeployScope">Push scope</span>
+                <select id="deploySubfolder"></select>
+              </label>
+            </div>
+          </div>
+
+          <!-- Step B: rclone Options & Exclusions -->
+          <div class="step-box">
+            <div class="step-head">
+              <div class="step-title"><span class="step-badge">B</span> <span id="lblDeployOptTitle">rclone Options &amp; Exclusions</span></div>
+            </div>
+            <div id="lblDeployOptHint" class="step-hint">Configure deletion guardrails (always run Simulate first) and preserve local console files (artwork, saves, gamelists).</div>
+            <div class="grid-2" style="margin-bottom:8px;">
+              <label class="check-line"><input id="deploySizeOnly" type="checkbox" checked><span id="lblDeploySizeOnly">Compare by size only (--size-only)</span></label>
+              <label class="check-line"><input id="deployNoHash" type="checkbox" checked><span id="lblDeployNoHash">Disable remote SFTP hashcheck</span></label>
+            </div>
+            <div class="grid-2" style="margin-bottom:10px;">
+              <label class="field"><span id="lblDeployDelMode">Deletion mode</span>
+                <select id="deployDelMode">
+                  <option value="after" id="optDelAfter">Delete obsolete files after transfer (--delete-after, safest)</option>
+                  <option value="during" id="optDelDuring">Delete obsolete files during transfer (--delete-during)</option>
+                  <option value="none" id="optDelNone">Copy only — never delete remote files (rclone copy)</option>
+                </select>
+              </label>
+              <div class="grid-3">
+                <label class="field"><span id="lblDeployTransfers">Transfers</span><input id="deployTransfers" type="number" min="1" max="8" value="1"></label>
+                <label class="field"><span id="lblDeployCheckers">Checkers</span><input id="deployCheckers" type="number" min="1" max="16" value="4"></label>
+                <label class="field"><span id="lblDeployMaxDel">Max delete</span><input id="deployMaxDel" type="number" min="0" max="10000" value="50"></label>
+              </div>
+            </div>
+
+            <div id="deployInheritProtWrap" style="margin-bottom:8px;">
+              <label class="check-line"><input id="deployInheritProt" type="checkbox" checked><span id="lblDeployInheritProt">Inherit protected folders from /data/protected-dirs.txt</span></label>
+              <div id="deployInheritedPreview" class="excl-preview" style="margin-top:6px;"></div>
+            </div>
+
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+              <span id="lblDeployLocalExcl" style="font-size:12px; font-weight:600; color:var(--text-muted);">Local console exclusions</span>
+              <div class="deploy-tpl-bar">
+                <span id="lblDeployTemplates" class="hint">Exclusion template:</span>
+                <select id="deployTemplateSelect"></select>
+                <button type="button" id="btnDeployTplAdd" class="btn-soft btn-sm">Add</button>
+                <button type="button" id="btnDeployTplClear" class="btn-sm">Clear</button>
+              </div>
+            </div>
+            <textarea id="deployLocalExcl" rows="5" placeholder="Imgs/**&#10;Imgs_*/**&#10;gamelist*"></textarea>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3 id="lblDeployReportTitle">SFTP Deploy Report</h3>
+            <span id="deployReportBadges" class="meta-line">No run yet</span>
+          </div>
+          <div id="deployDelWarn" class="deploy-warn-banner"></div>
+          <div id="deployProgressWrap" class="progress-wrap" aria-live="polite">
+            <div class="progress-head">
+              <span id="deployProgressMsg" class="progress-msg">Starting…</span>
+              <div class="progress-right">
+                <span id="deployProgressPct" class="progress-pct">0%</span>
+                <button type="button" id="btnStopDeploy" class="btn-danger btn-sm">Stop</button>
+              </div>
+            </div>
+            <div class="progress-track"><div id="deployProgressBar" class="progress-bar"></div></div>
+          </div>
+          <pre id="deployReport" class="report-pre">Click "Test SFTP", "Simulate (--dry-run)" or "Push (Sync)".</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 3 : OS MAPPINGS ==================== -->
+  <section id="tab-mappings" class="tab-panel">
+    <div class="split">
+      <aside class="sidebar-stack">
+        <div class="card">
+          <div class="card-head">
+            <h2 style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#2563eb;"></span>
+              <span id="lblMapRomSidebarTitle">ROMs Mappings</span>
+            </h2>
+            <button id="btnNewRomMap" class="btn-primary btn-sm">+ New</button>
+          </div>
+          <div id="romMappingList" class="sidebar-list"></div>
+          <div class="sidebar-sep">
+            <span class="tab-swatch" style="background:#d97706;"></span>
+            <span id="lblMapProtSidebarTitle">Protected Folders (ROMs)</span>
+          </div>
+          <div id="protectedDirsSidebar" class="sidebar-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#059669;"></span>
+              <span id="lblMapBiosSidebarTitle">BIOS Mappings</span>
+            </h2>
+            <button id="btnNewBiosMap" class="btn-primary btn-sm">+ New</button>
+          </div>
+          <div id="biosMappingList" class="sidebar-list"></div>
+        </div>
+      </aside>
+
+      <div class="card" id="mapEditorCard">
+        <div class="card-head">
+          <h2 id="mapEditorTitle">Select a mapping file</h2>
+          <div class="btn-row">
+            <button id="btnSaveMap" class="btn-primary">Save</button>
+            <button id="btnCopyMap" class="btn-soft">Copy</button>
+            <button id="btnAddMapRow" class="btn-soft">+ Add row</button>
+            <button id="btnResetMap" class="btn-soft" style="display:none;">Restore default</button>
+            <button id="btnResetProt" class="btn-soft" style="display:none;">Load defaults</button>
+            <button id="btnDeleteMap" class="btn-danger">Delete</button>
+          </div>
+        </div>
+
+        <div id="mapTypeBanner" class="deploy-type-banner type-rom">
+          <span id="mapTypeBannerText">ROMs OS Mapping (roms-*.tsv)</span>
+          <span id="mapTypeBannerHint" style="font-weight:400; opacity:0.9;"></span>
+        </div>
+
+        <div id="mapTsvBody">
+          <div class="grid-3" style="margin-bottom:10px;">
+            <label class="field"><span id="lblMapFilename">Mapping filename (.tsv)</span>
+              <div class="input-prefix-group">
+                <span id="mapNamePrefix" class="input-prefix-tag">roms-</span>
+                <input type="text" id="mapNameSlug" placeholder="custom">
+                <span class="input-prefix-tag input-suffix-tag">.tsv</span>
+              </div>
+            </label>
+            <label class="field"><span id="lblMapFilter">Filter (slug, folder or category)</span>
+              <input type="text" id="mapSearch" placeholder="e.g. psx, dc, arcade...">
+            </label>
+            <label class="field"><span id="lblMapComments">Comments preserved at bottom of file</span>
+              <input type="text" id="mapCommentInfo" readonly>
+            </label>
+          </div>
+
+          <div class="table-wrap">
+            <table class="map-table">
+              <thead>
+                <tr>
+                  <th data-sort="romm_slug" id="thCol1">romm_slug ↕</th>
+                  <th data-sort="target_dir" id="thCol2">target_dir ↕</th>
+                  <th data-sort="category" id="thCol3">category ↕</th>
+                  <th style="width:68px;" id="thCol4">Action</th>
+                </tr>
+              </thead>
+              <tbody id="mapTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="protectedDirsBody" style="display:none;">
+          <textarea id="protectedDirsText" rows="16" style="font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.5;"></textarea>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 4 : TOOLS ==================== -->
+  <section id="tab-tools" class="tab-panel">
+    <div class="split">
+      <aside class="sidebar-stack">
+        <div class="card">
+          <div class="card-head">
+            <h2 style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#0d9488;"></span>
+              <span id="lblToolsSidebarTitle">Tools</span>
+            </h2>
+          </div>
+          <div id="toolsSidebarList" class="list">
+            <div class="list-item active" data-tool="rom-lists">
+              <div class="title" id="lblToolItemRomLists">List Export</div>
+              <div class="sub" id="lblToolItemRomListsSub">Extract .txt or .tsv lists from RomM</div>
+            </div>
+            <div class="list-item" data-tool="collection-builder">
+              <div class="title" id="lblToolItemColBuilder">Set-Based Collections</div>
+              <div class="sub" id="lblToolItemColBuilderSub">Create a collection via AND, OR, NOT</div>
+            </div>
+            <div class="list-item" data-tool="collection-importer">
+              <div class="title" id="lblToolItemColImporter">Collection Import</div>
+              <div class="sub" id="lblToolItemColImporterSub">Create a collection from a text list</div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#0284c7;"></span>
+              <span id="lblCurationSidebarTitle">Curation Audits</span>
+            </h2>
+          </div>
+          <div id="curationSidebarList" class="list">
+            <div class="list-item" data-tool="audit-coverage">
+              <div class="title" id="lblToolItemCoverage">Coverage &amp; Orphans</div>
+              <div class="sub" id="lblToolItemCoverageSub">Uncollected, unprojected, or ghost ROMs</div>
+            </div>
+            <div class="list-item" data-tool="audit-arcade">
+              <div class="title" id="lblToolItemArcade">Arcade Parity</div>
+              <div class="sub" id="lblToolItemArcadeSub">Compare arcade subfolders (A vs B)</div>
+            </div>
+            <div class="list-item" data-tool="audit-duplicates">
+              <div class="title" id="lblToolItemDuplicates">Duplicates</div>
+              <div class="sub" id="lblToolItemDuplicatesSub">Languages, patches, arcade, and ports</div>
+            </div>
+            <div class="list-item" data-tool="audit-hygiene">
+              <div class="title" id="lblToolItemHygiene">Catalog Hygiene</div>
+              <div class="sub" id="lblToolItemHygieneSub">Check PAL 50/60 Hz, multi-disc, unidentified</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div id="toolPaneRomLists" class="card">
+        <div class="card-head">
+          <h2 id="lblToolRomListsTitle">List Export</h2>
+          <div class="btn-row">
+            <button type="button" id="btnToolSave" class="btn-primary">Save</button>
+            <button type="button" id="btnToolResetNames" class="btn-soft">Reset default names</button>
+            <button type="button" id="btnToolDownloadAll" class="btn-success">Download all (overwrite)</button>
+          </div>
+        </div>
+        <div class="deploy-type-banner type-tool">
+          <span id="lblToolRomListsBanner">RomM List Export (.txt or .tsv)</span>
+          <span id="lblToolRomListsHint" style="font-weight:400; opacity:0.9;">Read-only extraction directly from RomM (independent of projections).</span>
+        </div>
+
+        <!-- Local output folder selector (File System Access API + IndexedDB) -->
+        <div class="tool-dir-bar">
+          <div class="tool-dir-info">
+            <div class="tool-dir-path">
+              <span id="lblToolDirPrefix">Output folder:</span>
+              <code id="toolDirName">—</code>
+              <span id="toolDirBadge" class="pill">Browser downloads</span>
+            </div>
+            <div id="toolDirHint" class="hint"></div>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btnToolPickDir" class="btn-soft btn-sm">Choose folder…</button>
+            <button type="button" id="btnToolClearDir" class="btn-sm">Clear</button>
+          </div>
+        </div>
+
+        <div class="tool-fmt-bar">
+          <div class="btn-row">
+            <span class="hint" id="lblToolFormatPrefix" style="font-weight:600;">Format:</span>
+            <div class="seg" id="toolExportFormat">
+              <button type="button" data-fmt="txt" id="btnToolFmtTxt" class="active">.txt ([loc] rom | game)</button>
+              <button type="button" data-fmt="tsv" id="btnToolFmtTsv">.tsv (4 columns)</button>
+            </div>
+          </div>
+          <label class="check-line">
+            <input type="checkbox" id="chkToolAllDefaultNames" checked>
+            <span id="lblToolAllDefaultNames">Use standardized default filenames for "Download all"</span>
+          </label>
+        </div>
+
+        <!-- Editorial arcade merging option -->
+        <div class="tool-editorial-box">
+          <label class="check-line">
+            <input type="checkbox" id="chkToolEditorialMerge" checked>
+            <span id="lblToolEditorialMerge" style="font-weight:700; color:var(--accent-text);">Editorial view — merge arcade variants (1 game per .zip romset across FBNeo / FBA / MAME / Neo Geo)</span>
+          </label>
+          <div id="lblToolEditorialHint" class="hint" style="margin-top:4px; margin-bottom:8px;">Deduplicates arcade .zip homonyms in Exports 1 &amp; 2 (priority: fbneo → neogeomvs → mame → fba) and treats a .zip present in Collection B under any arcade emulator as already owned in Export 3. Uncheck for raw RomM rom_id view.</div>
+          <label class="check-line">
+            <input type="checkbox" id="chkToolWesternNames" checked>
+            <span id="lblToolWesternNames" style="font-weight:600;">Use Western (Latin) game titles for Japanese/CJK games</span>
+          </label>
+        </div>
+
+        <!-- Step 1: Selected platforms -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">1</span>
+              <span id="lblToolStepPlats">Selected platforms</span>
+              <span id="toolPlatCounter" class="pill pill-accent">0</span>
+            </div>
+            <div class="btn-row">
+              <div class="seg" id="toolPlatMode">
+                <button type="button" data-mode="include_only" id="btnToolModeInc">Only checked</button>
+                <button type="button" data-mode="all_except" id="btnToolModeExc">All except checked</button>
+              </div>
+              <button type="button" id="btnToolPlatAll" class="btn-sm">Check all</button>
+              <button type="button" id="btnToolPlatNone" class="btn-sm">Uncheck all</button>
+            </div>
+          </div>
+          <div id="lblToolStep1Hint" class="step-hint">Step 1 applies to every export below (all ROMs, single collection, and all four set operations).</div>
+          <div id="toolPlatGrid" class="plat-grid"></div>
+        </div>
+
+        <!-- Step 2: Three TSV exports -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">2</span>
+              <span id="lblToolStepExports">List Exports ([platform/subfolder] rom | game)</span>
+            </div>
+          </div>
+
+          <div id="lblToolStep2Hint" class="step-hint">Leave a filename blank to use the gray normalized default, or enter a custom name for single downloads.</div>
+          <div class="tool-export-list">
+            <!-- Export 1 -->
+            <div class="tool-export-card">
+              <div class="tool-export-head">
+                <span class="tool-export-title" id="lblToolExp1Title">1. All ROMs of selected platforms</span>
+                <span class="hint" id="lblToolExp1Desc">Every RomM ROM matching Step 1 platforms.</span>
+              </div>
+              <div class="tool-export-row">
+                <input type="text" id="toolFnAllRoms" class="tool-fn-input" placeholder="romm-selected-platforms.txt" autocomplete="off">
+                <button type="button" id="btnToolExp1" class="btn-soft btn-sm">Download</button>
+              </div>
+            </div>
+
+            <!-- Export 2 -->
+            <div class="tool-export-card">
+              <div class="tool-export-head">
+                <span class="tool-export-title" id="lblToolExp2Title">2. Selected platforms inside a RomM collection</span>
+                <span class="hint" id="lblToolExp2Desc">ROMs matching Step 1 platforms that also belong to the chosen collection.</span>
+              </div>
+              <div class="tool-export-controls">
+                <div class="field">
+                  <label for="toolColFilter" id="lblToolColFilter">RomM collection</label>
+                  <select id="toolColFilter"></select>
+                </div>
+              </div>
+              <div class="tool-export-row">
+                <input type="text" id="toolFnColRoms" class="tool-fn-input" placeholder="romm-collection-roms.txt" autocomplete="off">
+                <button type="button" id="btnToolExp2" class="btn-soft btn-sm">Download</button>
+              </div>
+            </div>
+
+            <!-- Export 3: Set operations between Collection A and Collection B -->
+            <div class="tool-export-card">
+              <div class="tool-export-head">
+                <span class="tool-export-title" id="lblToolExp3Title">3. Set operations between two RomM collections</span>
+                <span class="hint" id="lblToolExp3Desc">Always restricted to Step 1 selected platforms.</span>
+              </div>
+              <div class="tool-export-controls">
+                <div class="field">
+                  <label for="toolDiffColA" id="lblToolDiffColA">Collection A</label>
+                  <select id="toolDiffColA"></select>
+                </div>
+                <div class="field">
+                  <label for="toolDiffColB" id="lblToolDiffColB">Collection B</label>
+                  <select id="toolDiffColB"></select>
+                </div>
+              </div>
+              <div class="tool-set-ops">
+                <div class="tool-set-op-item">
+                  <div class="tool-set-op-head">
+                    <span class="tool-op-badge">A \ B</span>
+                    <span id="lblToolSetAMinusB">In Collection A, not in Collection B</span>
+                  </div>
+                  <div class="tool-export-row">
+                    <input type="text" id="toolFnSetAMinusB" class="tool-fn-input" placeholder="romm-diff-a-not-in-b.txt" autocomplete="off">
+                    <button type="button" id="btnToolSetAMinusB" class="btn-soft btn-sm">Download</button>
+                  </div>
+                </div>
+
+                <div class="tool-set-op-item">
+                  <div class="tool-set-op-head">
+                    <span class="tool-op-badge">B \ A</span>
+                    <span id="lblToolSetBMinusA">In Collection B, not in Collection A</span>
+                  </div>
+                  <div class="tool-export-row">
+                    <input type="text" id="toolFnSetBMinusA" class="tool-fn-input" placeholder="romm-diff-b-not-in-a.txt" autocomplete="off">
+                    <button type="button" id="btnToolSetBMinusA" class="btn-soft btn-sm">Download</button>
+                  </div>
+                </div>
+
+                <div class="tool-set-op-item">
+                  <div class="tool-set-op-head">
+                    <span class="tool-op-badge">A ∩ B</span>
+                    <span id="lblToolSetAAndB">In Collection A AND Collection B</span>
+                  </div>
+                  <div class="tool-export-row">
+                    <input type="text" id="toolFnSetAAndB" class="tool-fn-input" placeholder="romm-inter-a-and-b.txt" autocomplete="off">
+                    <button type="button" id="btnToolSetAAndB" class="btn-soft btn-sm">Download</button>
+                  </div>
+                </div>
+
+                <div class="tool-set-op-item">
+                  <div class="tool-set-op-head">
+                    <span class="tool-op-badge">A ∪ B</span>
+                    <span id="lblToolSetAOrB">In Collection A OR Collection B</span>
+                  </div>
+                  <div class="tool-export-row">
+                    <input type="text" id="toolFnSetAOrB" class="tool-fn-input" placeholder="romm-union-a-or-b.txt" autocomplete="off">
+                    <button type="button" id="btnToolSetAOrB" class="btn-soft btn-sm">Download</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Last export status/log -->
+        <div class="step-box" style="margin-bottom:0;">
+          <div class="step-head">
+            <div class="step-title" id="lblToolReportTitle">Last export</div>
+          </div>
+          <pre id="toolReportPre" class="report-pre" style="min-height:70px; max-height:220px;">Ready.</pre>
+        </div>
+      </div>
+      <!-- Tool 2: RomM Collection Builder -->
+      <div id="toolPaneColBuilder" class="card" style="display:none;">
+        <div class="card-head">
+          <h2 id="lblCbTitle">Set-Based Collections</h2>
+          <div class="btn-row">
+            <button type="button" id="btnCbSave" class="btn-primary">Save</button>
+            <button type="button" id="btnCbPreview" class="btn-soft">Preview (Dry-Run)</button>
+            <button type="button" id="btnCbCreate" class="btn-success">Create in RomM</button>
+          </div>
+        </div>
+        <div class="deploy-type-banner type-tool">
+          <span id="lblCbBanner">New RomM Manual Collection (Set Operations)</span>
+          <span id="lblCbHint" style="font-weight:400; opacity:0.9;">Strictly additive: creates a new collection only, never modifies or deletes existing ones.</span>
+        </div>
+
+        <!-- New Collection Details -->
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div class="field">
+            <label for="cbTargetName" id="lblCbName">New collection name (must not exist in RomM)</label>
+            <input type="text" id="cbTargetName" placeholder="e.g. Shared Arcade Classics" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="cbTargetDesc" id="lblCbDesc">Description (optional)</label>
+            <input type="text" id="cbTargetDesc" placeholder="Auto-filled from formula if empty" autocomplete="off">
+          </div>
+        </div>
+        <div class="btn-row" style="margin-bottom:12px;">
+          <label class="check-line">
+            <input type="checkbox" id="cbIsPublic">
+            <span id="lblCbPublic">Make new collection public in RomM</span>
+          </label>
+        </div>
+
+        <!-- Step 1: Hierarchical Set Expression -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">1</span>
+              <span id="lblCbStepExpr">Hierarchical set operations (nested AND / OR / NOT groups)</span>
+            </div>
+          </div>
+          <div id="lblCbStepExprHint" class="step-hint">Combine existing RomM collections with nested AND, OR, and NOT groups, then run Preview before creating.</div>
+          <div class="cb-quick-bar">
+            <span class="hint" id="lblCbQuickTemplates">Quick templates:</span>
+            <button type="button" class="btn-sm" data-cb-tmpl="union">A ∪ B</button>
+            <button type="button" class="btn-sm" data-cb-tmpl="inter">A ∩ B</button>
+            <button type="button" class="btn-sm" data-cb-tmpl="diff">A \ B</button>
+            <button type="button" class="btn-sm" data-cb-tmpl="union_diff">(A ∪ B) \ C</button>
+          </div>
+          <div id="cbExprContainer"></div>
+          <div id="cbFormulaBar" class="formula-bar"></div>
+        </div>
+
+        <!-- Step 2: Arcade Variants & Optional Platform Scope -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">2</span>
+              <span id="lblCbStepScope">Arcade variants &amp; platform scope</span>
+            </div>
+          </div>
+          <div id="lblCbStepScopeHint" class="step-hint">Choose how multi-emulator arcade .zip homonyms are matched and optionally restrict the output to specific platforms.</div>
+          <div class="field" style="margin-bottom:10px;">
+            <label for="cbArcadeMode" id="lblCbArcadeMode">Arcade romset matching (.zip across FBNeo / FBA / MAME / Neo Geo)</label>
+            <select id="cbArcadeMode">
+              <option value="editorial_canonical">Editorial — match across arcade emulators &amp; keep 1 canonical ROM per .zip (fbneo → neogeomvs → mame → fba)</option>
+              <option value="editorial_all_variants">Editorial — match across arcade emulators &amp; include all matching variants on selected platforms</option>
+              <option value="strict">Strict — match exact RomM rom_id only (no cross-emulator arcade merging)</option>
+            </select>
+          </div>
+          <details id="cbPlatDetails">
+            <summary style="cursor:pointer; font-weight:600; font-size:13px;">
+              <span id="lblCbPlatSummary">Platform filter</span>
+              <span id="cbPlatCounter" class="pill pill-accent" style="margin-left:6px;">All</span>
+            </summary>
+            <div style="margin-top:8px;">
+              <div class="btn-row" style="margin-bottom:8px;">
+                <div class="seg" id="cbPlatMode">
+                  <button type="button" data-mode="include_only" id="btnCbModeInc">Only checked</button>
+                  <button type="button" data-mode="all_except" id="btnCbModeExc">All except checked</button>
+                </div>
+                <button type="button" id="btnCbPlatAll" class="btn-sm">Check all</button>
+                <button type="button" id="btnCbPlatNone" class="btn-sm">Uncheck all</button>
+              </div>
+              <div id="cbPlatGrid" class="plat-grid"></div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Preview / Result Box -->
+        <div class="step-box" style="margin-bottom:0;">
+          <div class="step-head">
+            <div class="step-title" id="lblCbPreviewTitle">Preview &amp; Result</div>
+            <button type="button" id="btnCbDownloadPreviewTxt" class="btn-soft btn-sm" style="display:none;">Download preview (.txt)</button>
+          </div>
+          <div id="cbPlatPills" class="cb-plat-pills"></div>
+          <pre id="cbReportPre" class="report-pre" style="min-height:90px; max-height:280px;">Click "Preview (Dry-Run)" to inspect matching ROMs before creating the collection.</pre>
+        </div>
+      </div>
+      <!-- Tool 3: Import List (.txt / .tsv) -> New RomM Collection -->
+      <div id="toolPaneColImporter" class="card" style="display:none;">
+        <div class="card-head">
+          <h2 id="lblImpTitle">Collection Import</h2>
+          <div class="btn-row">
+            <button type="button" id="btnImpSave" class="btn-primary">Save</button>
+            <button type="button" id="btnImpPreview" class="btn-soft">Preview (Dry-Run)</button>
+            <button type="button" id="btnImpCreate" class="btn-success">Create in RomM</button>
+          </div>
+        </div>
+        <div class="deploy-type-banner type-tool">
+          <span id="lblImpBanner">New RomM Manual Collection (From Text List)</span>
+          <span id="lblImpHint" style="font-weight:400; opacity:0.9;">Verifies every [platform] + filename against RomM (zero ghost entries, strictly additive).</span>
+        </div>
+
+        <!-- New Collection Details -->
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div class="field">
+            <label for="impTargetName" id="lblImpName">New collection name (must not exist in RomM)</label>
+            <input type="text" id="impTargetName" placeholder="e.g. Curated Favorites" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="impTargetDesc" id="lblImpDesc">Description (optional)</label>
+            <input type="text" id="impTargetDesc" placeholder="Auto-filled on import if empty" autocomplete="off">
+          </div>
+        </div>
+        <div class="btn-row" style="margin-bottom:12px;">
+          <label class="check-line">
+            <input type="checkbox" id="impIsPublic">
+            <span id="lblImpPublic">Make new collection public in RomM</span>
+          </label>
+        </div>
+
+        <!-- Step 1: Load or paste ROM list -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">1</span>
+              <span id="lblImpStepList">ROM list (.txt or .tsv — load file or paste)</span>
+            </div>
+            <div class="btn-row">
+              <input type="file" id="impFileInput" accept=".txt,.tsv,.csv,text/plain" style="display:none;">
+              <button type="button" id="btnImpLoadFile" class="btn-soft btn-sm">Load file…</button>
+              <button type="button" id="btnImpClearList" class="btn-sm">Clear</button>
+            </div>
+          </div>
+          <div class="imp-upload-bar">
+            <span class="hint" id="lblImpFormatHint">Accepted lines (mixable, # comments ignored): [fba/neogeo] pnyaa.zip | Pochi and Nyaa · [fba/neogeo] pnyaa.zip · pnyaa.zip · 4-col TSV.</span>
+            <span id="impFileNameBadge" class="pill" style="display:none;"></span>
+          </div>
+          <textarea id="impListText" class="imp-textarea" placeholder="[fba/neogeo] pnyaa.zip | Pochi and Nyaa&#10;[snes] Alcahest (Japan) [T-En by F.H.].sfc&#10;[fbneo/cps1] ffight.zip | Final Fight"></textarea>
+        </div>
+
+        <!-- Step 2: Homonym resolution rule -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">2</span>
+              <span id="lblImpStepMatch">Filename matching &amp; homonym policy</span>
+            </div>
+          </div>
+          <div id="lblImpStepMatchHint" class="step-hint">An explicit [platform] prefix (or TSV platform column) is required on every line to avoid multi-platform filename collisions. The trailing "| Game Title" column is optional.</div>
+          <div class="field">
+            <label for="impHomonymMode" id="lblImpHomonymMode">Arcade variant matching rule</label>
+            <select id="impHomonymMode">
+              <option value="exact">Exact [platform] match only (strict, recommended)</option>
+              <option value="exact_plus_arcade_variants">Exact [platform] for consoles + all matching arcade .zip variants across FBNeo / FBA / MAME / Neo Geo</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Preview / Result Box -->
+        <div class="step-box" style="margin-bottom:0;">
+          <div class="step-head">
+            <div class="step-title" id="lblImpPreviewTitle">Verification &amp; Result</div>
+          </div>
+          <div id="impPlatPills" class="cb-plat-pills"></div>
+          <pre id="impReportPre" class="report-pre" style="min-height:90px; max-height:300px;">Load or paste a list, then click "Preview (Dry-Run)" to verify every ROM against RomM.</pre>
+        </div>
+      </div>
+      <!-- Tool 4: Coverage & Orphans Audit -->
+      <div id="toolPaneAuditCoverage" class="card" style="display:none;">
+        <div class="card-head">
+          <h2 id="lblCurCovTitle">Coverage &amp; Orphans</h2>
+          <div class="btn-row">
+            <button type="button" id="btnCurCovRun" class="btn-primary">Run Audit</button>
+            <button type="button" id="btnCurCovExport" class="btn-soft" disabled>Export .txt</button>
+            <button type="button" id="btnCurCovCreateCol" class="btn-success" disabled>Create in RomM</button>
+          </div>
+        </div>
+        <div class="deploy-type-banner type-tool">
+          <span id="lblCurCovBanner">Read-Only Coverage Audit (RomM, Projections, Disk)</span>
+          <span id="lblCurCovHint" style="font-weight:400; opacity:0.9;">Finds uncollected ROMs, unprojected ROMs, RomM ghost entries, and unindexed files in Master/.</span>
+        </div>
+
+        <!-- Step 1: Scope & options -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">1</span>
+              <span id="lblCurCovStep1">Platform scope &amp; arcade option</span>
+            </div>
+          </div>
+          <div id="lblCurCovStep1Hint" class="step-hint">Restrict the audit to specific platforms if needed (all platforms are included by default).</div>
+          <div style="margin-bottom:10px;">
+            <label class="check-line">
+              <input type="checkbox" id="chkCurCovEditorial" checked>
+              <span id="lblCurCovEditorial">Editorial arcade awareness (consider an arcade .zip covered if collected or projected under any arcade emulator)</span>
+            </label>
+          </div>
+          <details id="curCovPlatDetails">
+            <summary style="cursor:pointer; font-weight:600; font-size:13px;">
+              <span id="lblCurCovPlatSummary">Platform filter</span>
+              <span id="curCovPlatCounter" class="pill pill-accent" style="margin-left:6px;">All</span>
+            </summary>
+            <div style="margin-top:8px;">
+              <div class="btn-row" style="margin-bottom:8px;">
+                <div class="seg" id="curCovPlatMode">
+                  <button type="button" data-mode="include_only" id="btnCurCovModeInc">Only checked</button>
+                  <button type="button" data-mode="all_except" id="btnCurCovModeExc">All except checked</button>
+                </div>
+                <button type="button" id="btnCurCovPlatAll" class="btn-sm">Check all</button>
+                <button type="button" id="btnCurCovPlatNone" class="btn-sm">Uncheck all</button>
+              </div>
+              <div id="curCovPlatGrid" class="plat-grid"></div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Step 2: Results & actions -->
+        <div class="step-box" style="margin-bottom:0;">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">2</span>
+              <span id="lblCurCovReportTitle">Audit Results &amp; Actions</span>
+            </div>
+          </div>
+          <div id="curCovCatGrid" class="cur-cat-grid"></div>
+          <div id="curCovColBar" class="cur-col-bar" style="display:none;">
+            <div class="field">
+              <label for="curCovColName" id="lblCurCovColName">Audit collection name in RomM (for the selected category)</label>
+              <input type="text" id="curCovColName" placeholder="Audit - Uncollected ROMs" autocomplete="off">
+            </div>
+            <span id="curCovMetaBadge" class="pill" style="display:none;"></span>
+          </div>
+          <pre id="curCovReportPre" class="report-pre" style="min-height:110px; max-height:360px;">Click "Run Audit" to inspect coverage across RomM collections, projections, and Master/.</pre>
+        </div>
+      </div>
+
+      <!-- Tool 5: Modular Arcade Parity & Health Audit -->
+      <div id="toolPaneAuditArcade" class="card" style="display:none;">
+        <div class="card-head">
+          <h2 id="lblCurArcTitle">Arcade Parity</h2>
+          <div class="btn-row">
+            <button type="button" id="btnCurArcRun" class="btn-primary">Run Audit</button>
+            <button type="button" id="btnCurArcExport" class="btn-soft" disabled>Export .txt</button>
+            <button type="button" id="btnCurArcCreateCol" class="btn-success" disabled>Create in RomM</button>
+          </div>
+        </div>
+        <div class="deploy-type-banner type-tool">
+          <span id="lblCurArcBanner">Read-Only Modular Arcade Parity &amp; Archive Audit</span>
+          <span id="lblCurArcHint" style="font-weight:400; opacity:0.9;">Compare two sets of Master/ arcade subfolders (Set A vs Set B) to see what is missing on each side and check ZIP/BIOS health.</span>
+        </div>
+        <div id="lblCurArcNote" class="cur-note-box">
+          Scope note: checks filenames, normalized titles, subfolder categories, stray arcade BIOS files, and ZIP headers. Without official emulator DAT files, internal ROM chip CRC32s and Non-Merged completeness cannot be verified here (use ClrMamePro, RomVault, or Igir for DAT validation).
+        </div>
+
+        <!-- Step 1: Set A vs Set B arcade subfolder selector -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">1</span>
+              <span id="lblCurArcStepGroups">Choose the two arcade folder sets to compare (Set A vs Set B)</span>
+            </div>
+            <div class="btn-row">
+              <span class="hint" id="lblCurArcPresets">Quick presets:</span>
+              <button type="button" id="btnCurArcPresetFbaFbn" class="btn-soft btn-sm">FBA vs FBNeo + NeoGeo</button>
+              <button type="button" id="btnCurArcPresetMame" class="btn-soft btn-sm">MAME vs FBNeo + FBA + NeoGeo</button>
+              <button type="button" id="btnCurArcSwap" class="btn-sm">Swap A / B</button>
+            </div>
+          </div>
+          <div id="lblCurArcStepGroupsHint" class="step-hint">Put one emulator set in Set A (left, e.g. FBA folders for a low-power handheld) and the reference set in Set B (right, e.g. FBNeo + NeoGeoMVS). The audit then compares .zip romsets between A and B.</div>
+          <div class="cur-arc-groups">
+            <div class="cur-arc-group">
+              <div class="cur-arc-group-head">
+                <span class="cur-arc-group-title"><span id="lblCurArcGroupA">Set A (source to compare)</span> <span id="curArcCountA" class="pill pill-accent">0</span></span>
+                <div id="curArcQuickA" class="btn-row"></div>
+              </div>
+              <div id="curArcSourcesA" class="cur-arc-src-list"></div>
+            </div>
+            <div class="cur-arc-group">
+              <div class="cur-arc-group-head">
+                <span class="cur-arc-group-title"><span id="lblCurArcGroupB">Set B (reference)</span> <span id="curArcCountB" class="pill pill-accent">0</span></span>
+                <div id="curArcQuickB" class="btn-row"></div>
+              </div>
+              <div id="curArcSourcesB" class="cur-arc-src-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 2: Comparison results & ZIP health -->
+        <div class="step-box" style="margin-bottom:0;">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">2</span>
+              <span id="lblCurArcReportTitle">Comparison Results &amp; ZIP Health</span>
+            </div>
+          </div>
+          <div id="curArcCatGrid" class="cur-cat-grid"></div>
+          <div id="curArcColBar" class="cur-col-bar" style="display:none;">
+            <div class="field">
+              <label for="curArcColName" id="lblCurArcColName">Audit collection name in RomM (for the selected category)</label>
+              <input type="text" id="curArcColName" placeholder="Audit - Arcade A missing in B" autocomplete="off">
+            </div>
+            <span id="curArcMetaBadge" class="pill" style="display:none;"></span>
+          </div>
+          <pre id="curArcReportPre" class="report-pre" style="min-height:110px; max-height:360px;">Check folders in Set A and Set B above, then click "Run Audit".</pre>
+        </div>
+      </div>
+
+      <!-- Tool 6: Unified Duplicates Audit -->
+      <div id="toolPaneAuditDuplicates" class="card" style="display:none;">
+        <div class="card-head">
+          <h2 id="lblCurDupTitle">Duplicates</h2>
+          <div class="btn-row">
+            <button type="button" id="btnCurDupRun" class="btn-primary">Run Audit</button>
+            <button type="button" id="btnCurDupExport" class="btn-soft" disabled>Export .txt</button>
+            <button type="button" id="btnCurDupCreateCol" class="btn-success" disabled>Create in RomM</button>
+          </div>
+        </div>
+        <div class="deploy-type-banner type-tool">
+          <span id="lblCurDupBanner">Read-Only Unified Duplicates Audit (Intra-Platform, Patches, Arcade Subfolders, Ports)</span>
+          <span id="lblCurDupHint" style="font-weight:400; opacity:0.9;">Finds language/region/revision variants, No-Intro original vs [T-En]/[Hack] pairs, forgotten duplicates inside the same arcade platform, and cross-platform ports.</span>
+        </div>
+        <div id="lblCurDupLimitNote" class="cur-note-box warn">
+          Known limits: cross-platform matching relies on normalized Western titles only. Games with different regional titles (for example GG Aleste II vs Power Strike II) are not linked, and distinct games that happen to share the same title may appear in the same group. Different arcade emulators (FBA vs FBNeo vs MAME) are never treated as duplicates.
+        </div>
+
+        <!-- Step 1: Scope & matching options -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">1</span>
+              <span id="lblCurDupStepOpts">Scope, matching options &amp; platform filter</span>
+            </div>
+          </div>
+          <div id="lblCurDupStepOptsHint" class="step-hint">Optionally restrict to a RomM collection or specific platforms, and tune edition/patch matching rules (No-Intro + [T-En] / [Hack]).</div>
+          <div class="cur-scope-bar">
+            <div class="field">
+              <label for="curDupColScope" id="lblCurDupScope">Restrict to a RomM collection (optional)</label>
+              <select id="curDupColScope"></select>
+            </div>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:7px; margin-bottom:10px;">
+            <label class="check-line">
+              <input type="checkbox" id="chkCurDupStripEditions" checked>
+              <span id="lblCurDupStripEditions">Ignore edition suffixes (DX, HD, Director's Cut, Definitive, Remastered, Turbo…)</span>
+            </label>
+            <label class="check-line">
+              <input type="checkbox" id="chkCurDupPatchPairs" checked>
+              <span id="lblCurDupPatchPairs">Separate original + translation / hack pairs (No-Intro + [T-En], [T-Fr], [Hack], Redux, MSU-1…)</span>
+            </label>
+            <label class="check-line">
+              <input type="checkbox" id="chkCurDupArcadeVsConsole">
+              <span id="lblCurDupArcadeVsConsole">Also compare arcade games against home/handheld consoles (never arcade vs arcade)</span>
+            </label>
+          </div>
+          <details id="curDupPlatDetails">
+            <summary style="cursor:pointer; font-weight:600; font-size:13px;">
+              <span id="lblCurDupPlatSummary">Platform filter</span>
+              <span id="curDupPlatCounter" class="pill pill-accent" style="margin-left:6px;">All</span>
+            </summary>
+            <div style="margin-top:8px;">
+              <div class="btn-row" style="margin-bottom:8px;">
+                <div class="seg" id="curDupPlatMode">
+                  <button type="button" data-mode="include_only" id="btnCurDupModeInc">Only checked</button>
+                  <button type="button" data-mode="all_except" id="btnCurDupModeExc">All except checked</button>
+                </div>
+                <button type="button" id="btnCurDupPlatAll" class="btn-sm">Check all</button>
+                <button type="button" id="btnCurDupPlatNone" class="btn-sm">Uncheck all</button>
+              </div>
+              <div id="curDupPlatGrid" class="plat-grid"></div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Step 2: Detected duplicates & actions -->
+        <div class="step-box" style="margin-bottom:0;">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">2</span>
+              <span id="lblCurDupReportTitle">Detected Duplicates &amp; Actions</span>
+            </div>
+          </div>
+          <div id="curDupCatGrid" class="cur-cat-grid"></div>
+          <div id="curDupColBar" class="cur-col-bar" style="display:none;">
+            <div class="field">
+              <label for="curDupColName" id="lblCurDupColName">Audit collection name in RomM (for the selected category)</label>
+              <input type="text" id="curDupColName" placeholder="Audit - Duplicates" autocomplete="off">
+            </div>
+            <span id="curDupMetaBadge" class="pill" style="display:none;"></span>
+          </div>
+          <pre id="curDupReportPre" class="report-pre" style="min-height:110px; max-height:360px;">Click "Run Audit" to detect language/region variants, patch/hack pairs, same-platform arcade duplicates, and cross-platform ports.</pre>
+        </div>
+      </div>
+
+      <!-- Tool 7: Catalog Hygiene Audit -->
+      <div id="toolPaneAuditHygiene" class="card" style="display:none;">
+        <div class="card-head">
+          <h2 id="lblCurHygTitle">Catalog Hygiene</h2>
+          <div class="btn-row">
+            <button type="button" id="btnCurHygRun" class="btn-primary">Run Audit</button>
+            <button type="button" id="btnCurHygExport" class="btn-soft" disabled>Export .txt</button>
+            <button type="button" id="btnCurHygCreateCol" class="btn-success" disabled>Create in RomM</button>
+          </div>
+        </div>
+        <div class="deploy-type-banner type-tool">
+          <span id="lblCurHygBanner">Read-Only Catalog Hygiene Audit (PAL 50/60 Hz, Multi-Disc, Metadata)</span>
+          <span id="lblCurHygHint" style="font-weight:400; opacity:0.9;">Flags PAL-only home console ROMs (50/60 Hz), multi-disc .m3u/.cue issues, and unidentified RomM entries.</span>
+        </div>
+        <div id="lblCurHygNote" class="cur-note-box">
+          50/60 Hz rule: the PAL check targets home consoles sensitive to 50 Hz slowdown (NES, SNES, N64, GameCube, Wii, Master System, Mega Drive, Sega CD, Saturn, Dreamcast, PS1, PS2, PC Engine, Xbox…) and deliberately excludes handheld LCD systems (GB, GBC, GBA, NDS, 3DS, PSP, Game Gear).
+        </div>
+
+        <!-- Step 1: Scope -->
+        <div class="step-box">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">1</span>
+              <span id="lblCurHygStep1">Collection &amp; platform scope (optional)</span>
+            </div>
+          </div>
+          <div id="lblCurHygStep1Hint" class="step-hint">Inspect the full RomM catalog by default, or narrow the hygiene checks to a collection and/or specific platforms.</div>
+          <div class="cur-scope-bar">
+            <div class="field">
+              <label for="curHygColScope" id="lblCurHygScope">Restrict to a RomM collection (optional)</label>
+              <select id="curHygColScope"></select>
+            </div>
+          </div>
+          <details id="curHygPlatDetails">
+            <summary style="cursor:pointer; font-weight:600; font-size:13px;">
+              <span id="lblCurHygPlatSummary">Platform filter</span>
+              <span id="curHygPlatCounter" class="pill pill-accent" style="margin-left:6px;">All</span>
+            </summary>
+            <div style="margin-top:8px;">
+              <div class="btn-row" style="margin-bottom:8px;">
+                <div class="seg" id="curHygPlatMode">
+                  <button type="button" data-mode="include_only" id="btnCurHygModeInc">Only checked</button>
+                  <button type="button" data-mode="all_except" id="btnCurHygModeExc">All except checked</button>
+                </div>
+                <button type="button" id="btnCurHygPlatAll" class="btn-sm">Check all</button>
+                <button type="button" id="btnCurHygPlatNone" class="btn-sm">Uncheck all</button>
+              </div>
+              <div id="curHygPlatGrid" class="plat-grid"></div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Step 2: Results & actions -->
+        <div class="step-box" style="margin-bottom:0;">
+          <div class="step-head">
+            <div class="step-title">
+              <span class="step-badge">2</span>
+              <span id="lblCurHygReportTitle">Hygiene Results &amp; Actions</span>
+            </div>
+          </div>
+          <div id="curHygCatGrid" class="cur-cat-grid"></div>
+          <div id="curHygColBar" class="cur-col-bar" style="display:none;">
+            <div class="field">
+              <label for="curHygColName" id="lblCurHygColName">Audit collection name in RomM (for the selected category)</label>
+              <input type="text" id="curHygColName" placeholder="Audit - PAL Home Consoles" autocomplete="off">
+            </div>
+            <span id="curHygMetaBadge" class="pill" style="display:none;"></span>
+          </div>
+          <pre id="curHygReportPre" class="report-pre" style="min-height:110px; max-height:360px;">Click "Run Audit" to inspect PAL home consoles, multi-disc sheets, and RomM identification.</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 5 : MAINTENANCE (RECOVERY, AUDIT & LOGS) ==================== -->
+  <section id="tab-maintenance" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 id="lblMaintTitle">Active Processes, Locks &amp; Recovery</h2>
+          <div class="hint" id="lblMaintSubtitle">Monitor running tasks, clean temporary files, or force-reset stuck locks after an unexpected error.</div>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btnMaintRefresh" class="btn-soft">Refresh</button>
+          <button type="button" id="btnMaintCleanSafe" class="btn-soft">Purge temp files &amp; history</button>
+          <button type="button" id="btnMaintResetForce" class="btn-danger">Force reset (recover)</button>
+        </div>
+      </div>
+      <div class="maint-grid">
+        <div class="maint-box">
+          <div class="maint-box-title" id="lblMaintActiveBox">Running process</div>
+          <div class="maint-box-val" id="maintRunningVal">None</div>
+        </div>
+        <div class="maint-box">
+          <div class="maint-box-title" id="lblMaintLocksBox">Active locks &amp; rclone PIDs</div>
+          <div class="maint-box-val" id="maintLocksVal">0 lock(s) · 0 PID(s)</div>
+        </div>
+        <div class="maint-box">
+          <div class="maint-box-title" id="lblMaintTempBox">Temporary / state files</div>
+          <div class="maint-box-val" id="maintTempVal">0 file(s)</div>
+        </div>
+      </div>
+      <div id="maintRecentJobs" class="maint-jobs-list"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 id="lblDiagTitle">Diagnostics &amp; Health Audit</h2>
+          <div class="hint" id="lblDiagSubtitle">Run the full audit in one click or test each component individually.</div>
+        </div>
+        <div class="btn-row">
+          <span id="diagOverall" class="status-pill status-warn">Not run</span>
+          <button id="btnRunAllAudit" class="btn-primary">Run full audit</button>
+        </div>
+      </div>
+      <div id="diagGrid" class="diag-grid"></div>
+    </div>
+
+    <!-- Logs section -->
+    <div class="card" id="diagLogsCard">
+      <div class="card-head">
+        <div>
+          <h3 id="lblLogsTitle">Application Logs</h3>
+          <div class="hint" id="logsMeta">Loading logs…</div>
+        </div>
+        <div class="btn-row">
+          <select id="logTailSelect" style="width:auto;" aria-label="Log lines">
+            <option value="100">100 lines</option>
+            <option value="250" selected>250 lines</option>
+            <option value="500">500 lines</option>
+            <option value="0">All lines</option>
+          </select>
+          <button type="button" id="btnRefreshLogs" class="btn-soft">Refresh</button>
+          <button type="button" id="btnClearLogs" class="btn-danger">Clear</button>
+          <a id="btnDownloadLogs" href="/api/maintenance/logs/download" class="btn btn-primary" download>Download (.log)</a>
+        </div>
+      </div>
+      <pre id="diagLogsPre" class="log-pre">Loading logs…</pre>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 6 : HELP ==================== -->
+  <section id="tab-help" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 id="lblHelpTitle">User Guide &amp; Help</h2>
+          <div class="hint"><span id="lblHelpSubtitle">Documentation file:</span> <code id="helpFilename">HELP_en.md</code></div>
+        </div>
+        <div class="btn-row">
+          <div class="seg" id="helpViewMode">
+            <button type="button" data-view="formatted" id="btnHelpFmt" class="active">Formatted</button>
+            <button type="button" data-view="raw" id="btnHelpRaw">Raw Markdown</button>
+          </div>
+        </div>
+      </div>
+      <div id="helpRendered" class="md-body">Loading help…</div>
+      <pre id="helpRaw" class="report-pre" style="display:none; max-height:none;"></pre>
+    </div>
+  </section>
+</div>
+
+<div id="toast" class="toast"></div>
+
+  <div id="rbConfirmBackdrop" class="rb-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="rbConfirmTitle">
+    <div class="rb-modal">
+      <div class="rb-modal-head">
+        <h3 id="rbConfirmTitle">Confirm action</h3>
+      </div>
+      <div class="rb-modal-body">
+        <div id="rbConfirmMeta" class="rb-modal-meta" style="display:none;"></div>
+        <ul id="rbConfirmEffects" class="rb-modal-effects" style="display:none;"></ul>
+        <div id="rbConfirmBanner" style="display:none;"></div>
+        <div id="rbConfirmDryNote" style="display:none;"></div>
+      </div>
+      <div class="rb-modal-foot">
+        <button type="button" id="rbConfirmCancel" class="btn-soft">Cancel</button>
+        <button type="button" id="rbConfirmOk" class="btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+<script src="/static/js/common.js?v=153"></script>
+<script src="/static/js/tab-roms.js?v=153"></script>
+<script src="/static/js/tab-bios.js?v=153"></script>
+<script src="/static/js/tab-deploy.js?v=153"></script>
+<script src="/static/js/tab-mappings.js?v=153"></script>
+<script src="/static/js/tab-tools.js?v=153"></script>
+<script src="/static/js/tab-curation.js?v=153"></script>
+<script src="/static/js/tab-maintenance.js?v=153"></script>
+<script src="/static/js/tab-help.js?v=153"></script>
+<script src="/static/js/main.js?v=153"></script>
+</body>
+</html>

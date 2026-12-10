@@ -1,0 +1,682 @@
+/* RetroBridge v0.9.0 — Shared State, API Helper, Centralized i18n & Async Job Runner */
+const savedLang = (localStorage.getItem("retrobridge_lang") || (navigator.language || "en").slice(0, 2)).toLowerCase();
+const S = {
+  lang: ["en", "es", "fr"].includes(savedLang) ? savedLang : "en",
+  tab: "projection",
+  projKind: "rom",
+  i18n: { en: {}, es: {}, fr: {} },
+  state: null,
+  romPreset: null,
+  biosPreset: null,
+  deployPreset: null,
+  activeJob: null,
+  _jobPollSeq: 0,
+  _jobTickTimer: null,
+  lastDryRun: { rom: {}, bios: {}, deploy: {} },
+  mapping: null,
+  mappingMode: "tsv",
+  mapSort: { col: "romm_slug", dir: 1 },
+  diagResults: {},
+  helpView: "formatted",
+  helpCache: {},
+  toolsConfig: null,
+  activeTool: "rom-lists",
+  toolsDirHandle: null,
+  toolsDirPerm: "none",
+  lastCbPreview: null,
+  curationData: { coverage: null, arcade: null, duplicates: null, hygiene: null },
+  curationSelectedCat: { coverage: "", arcade: "", duplicates: "", hygiene: "" },
+  curationArcSourcesA: null,
+  curationArcSourcesB: null,
+  curationCovPlats: { mode: "all_except", selected: [] },
+  curationDupPlats: { mode: "all_except", selected: [] },
+  curationHygPlats: { mode: "all_except", selected: [] },
+};
+
+const T = () => S.i18n[S.lang] || S.i18n.en || {};
+
+function tf(key, vars = {}) {
+  const raw = T()[key] ?? S.i18n.en?.[key] ?? key;
+  return String(raw).replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : ""));
+}
+
+async function loadI18n() {
+  try {
+    S.i18n = await api("/api/i18n");
+  } catch (err) {
+    console.error("Failed to load translations:", err);
+  }
+}
+
+function switchProjectionKind(kind) {
+  const k = kind === "bios" ? "bios" : "rom";
+  S.projKind = k;
+  document.body.setAttribute("data-proj-kind", k);
+  $("projRomPane").style.display = k === "rom" ? "block" : "none";
+  $("projBiosPane").style.display = k === "bios" ? "block" : "none";
+  if (typeof renderRomSidebar === "function") renderRomSidebar();
+  if (typeof renderBiosSidebar === "function") renderBiosSidebar();
+  if (S.activeJob) _paintJobUI(S.activeJob);
+}
+const $ = (id) => document.getElementById(id);
+
+function esc(str) {
+  return String(str ?? "").replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+  ));
+}
+
+function toast(msg, kind = "") {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "toast show" + (kind ? " " + kind : "");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+/* ---------- Language application ---------- */
+function applyTranslations() {
+  const t = T();
+  document.documentElement.lang = S.lang;
+  document.querySelectorAll("#langSwitch button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.lang === S.lang)
+  );
+
+  $("btnRefresh").textContent = t.refreshRomm;
+  $("btnGlobalJobView").textContent = t.viewBtn;
+  $("btnGlobalJobStop").textContent = t.stopBtn;
+  $("btnStopRom").textContent = t.stopBtn;
+  $("btnStopBios").textContent = t.stopBtn;
+  $("btnStopDeploy").textContent = t.stopBtn;
+  $("lblMaintTitle").textContent = t.maintTitle;
+  $("lblMaintSubtitle").textContent = t.maintSubtitle;
+  $("btnMaintRefresh").textContent = t.maintRefreshBtn;
+  $("btnMaintCleanSafe").textContent = t.maintCleanSafeBtn;
+  $("btnMaintResetForce").textContent = t.maintResetForceBtn;
+  $("lblMaintActiveBox").textContent = t.maintActiveBox;
+  $("lblMaintLocksBox").textContent = t.maintLocksBox;
+  $("lblMaintTempBox").textContent = t.maintTempBox;
+  $("navProjection").textContent = t.tabProjection;
+  $("navDeploy").textContent = t.tabDeploy;
+  $("navMappings").textContent = t.tabMappings;
+  $("navTools").textContent = t.tabTools;
+  $("navMaintenance").textContent = t.tabMaintenance;
+  $("navHelp").textContent = t.tabHelp;
+  $("projRomBannerText").textContent = t.projTypeRomBanner;
+  $("projRomBannerHint").textContent = t.projTypeRomHint;
+  $("projBiosBannerText").textContent = t.projTypeBiosBanner;
+  $("projBiosBannerHint").textContent = t.projTypeBiosHint;
+
+  // ROMs tab
+  $("lblRomPresetsTitle").textContent = t.projRomSidebarTitle;
+  $("btnNewRomPreset").textContent = t.newBtn;
+  $("btnSaveRom").textContent = t.saveBtn;
+  $("btnCopyRom").textContent = t.copyBtn;
+  $("btnDryRom").textContent = t.dryBtn;
+  $("btnApplyRom").textContent = t.applyBtn;
+  $("btnDeleteRom").textContent = t.deleteBtn;
+  $("lblRomId").textContent = t.romId;
+  $("lblRomName").textContent = t.romName;
+  $("lblRomMapping").textContent = t.romMapping;
+  $("lblRomTarget").textContent = t.romTarget;
+  $("lblMdTitle").textContent = t.mdTitle;
+  $("lblMdFlatTitle").innerHTML = t.mdFlatTitle;
+  $("lblMdFlatDesc").innerHTML = t.mdFlatDesc;
+  $("lblMdSubAllTitle").innerHTML = t.mdSubAllTitle;
+  $("lblMdSubAllDesc").innerHTML = t.mdSubAllDesc;
+  $("lblMdRootSubTitle").innerHTML = t.mdRootSubTitle;
+  $("lblMdRootSubDesc").innerHTML = t.mdRootSubDesc;
+  $("lblMdSubdirInput").textContent = t.mdSubdirInput;
+  $("lblMdSuffix").innerHTML = t.mdSuffix;
+  $("lblRomPrune").textContent = t.romPrune;
+  $("lblStepATitle").textContent = t.stepATitle;
+  $("lblStepAHint").textContent = t.stepAHint;
+  $("btnRomModeInc").textContent = t.modeInc;
+  $("btnRomModeExc").textContent = t.modeExc;
+  $("btnRomPlatAll").textContent = t.checkAll;
+  $("btnRomPlatNone").textContent = t.uncheckAll;
+  $("lblStepBTitle").textContent = t.stepBTitle;
+  $("lblStepBHint").textContent = t.stepBHint;
+  $("btnAddBlock").textContent = t.addOrBlock;
+  $("lblStepCTitle").textContent = t.stepCTitle;
+  $("lblStepCHint").textContent = t.stepCHint;
+  $("lblArcPropagate").textContent = t.arcPropagate;
+  $("lblHomonymsSummary").textContent = t.homonymsSummary;
+  $("lblStepDTitle").textContent = t.stepDTitle;
+  $("lblStepDHint").textContent = t.stepDHint;
+  $("btnEditProtPacks").textContent = t.editProtBtn;
+  $("btnResetMap").textContent = t.resetMapBtn;
+  $("btnResetProt").textContent = t.resetProtBtn;
+  $("lblRomReportTitle").textContent = t.romReportTitle;
+  $("btnDownloadRomTsv").textContent = t.downloadTsv;
+
+  // BIOS tab
+  $("lblBiosPresetsTitle").textContent = t.projBiosSidebarTitle;
+  $("btnNewBiosPreset").textContent = t.newBtn;
+  $("btnSaveBios").textContent = t.saveBtn;
+  $("btnCopyBios").textContent = t.copyBtn;
+  $("btnDryBios").textContent = t.dryBtn;
+  $("btnApplyBios").textContent = t.applyBtn;
+  $("btnDeleteBios").textContent = t.deleteBtn;
+  $("lblBiosId").textContent = t.biosId;
+  $("lblBiosName").textContent = t.biosName;
+  $("lblBiosMapping").textContent = t.biosMapping;
+  $("lblBiosTarget").textContent = t.biosTarget;
+  $("lblBiosPrune").textContent = t.biosPrune;
+  $("lblBiosApiHint").innerHTML = t.biosApiHint;
+  $("lblBiosStep1").textContent = t.biosStep1;
+  $("lblBiosStep1Hint").textContent = t.biosStep1Hint;
+  $("lblBiosOnlyFw").textContent = t.biosOnlyFw;
+  $("btnBiosModeInc").textContent = t.modeInc;
+  $("btnBiosModeExc").textContent = t.modeExc;
+  $("btnBiosPlatAll").textContent = t.checkAll;
+  $("btnBiosPlatNone").textContent = t.uncheckAll;
+  $("lblBiosPreviewTitle").textContent = t.biosPreviewTitle;
+  $("lblBiosReportTitle").textContent = t.biosReportTitle;
+  $("btnDownloadBiosTsv").textContent = t.downloadTsv;
+
+  // Mappings tab
+  $("lblMapRomSidebarTitle").textContent = t.mapRomSidebarTitle;
+  $("lblMapBiosSidebarTitle").textContent = t.mapBiosSidebarTitle;
+  $("lblMapProtSidebarTitle").textContent = t.mapProtSidebarTitle;
+  $("btnNewRomMap").textContent = t.newBtn;
+  $("btnNewBiosMap").textContent = t.newBtn;
+  $("btnSaveMap").textContent = t.saveBtn;
+  $("btnCopyMap").textContent = t.copyBtn;
+  $("btnAddMapRow").textContent = t.addRowBtn;
+  $("btnResetProt").textContent = t.resetProtBtn;
+  $("btnDeleteMap").textContent = t.deleteBtn;
+  $("lblMapFilename").textContent = t.mapFilenameLbl;
+  $("lblMapFilter").textContent = t.mapFilter;
+  $("mapSearch").placeholder = t.mapFilterPh;
+  $("lblMapComments").textContent = t.mapComments;
+  $("thCol4").textContent = t.colAction;
+
+  // Diagnostics & Logs tab
+  $("lblDiagTitle").textContent = t.diagTitle;
+  $("lblDiagSubtitle").textContent = t.diagSubtitle;
+  $("btnRunAllAudit").textContent = t.runFullAudit;
+  $("lblLogsTitle").textContent = t.logsTitle;
+  $("btnRefreshLogs").textContent = t.refreshLogs;
+  $("btnClearLogs").textContent = t.clearLogs;
+  $("btnDownloadLogs").textContent = t.downloadLogs;
+  const sel = $("logTailSelect");
+  sel.options[0].textContent = t.lines100;
+  sel.options[1].textContent = t.lines250;
+  sel.options[2].textContent = t.lines500;
+  sel.options[3].textContent = t.linesAll;
+
+  // Help tab
+  $("lblHelpTitle").textContent = t.helpTitle;
+  $("lblHelpSubtitle").textContent = t.helpSubtitle;
+  $("btnHelpFmt").textContent = t.helpFmt;
+  $("btnHelpRaw").textContent = t.helpRaw;
+
+  // Tools tab
+  if (typeof applyToolsTranslations === "function") applyToolsTranslations();
+  if (typeof applyCurationTranslations === "function") applyCurationTranslations();
+}
+
+document.querySelectorAll("#langSwitch button").forEach((b) => {
+  b.addEventListener("click", async () => {
+    const newLang = b.dataset.lang;
+    if (!["en", "es", "fr"].includes(newLang) || newLang === S.lang) return;
+    S.lang = newLang;
+    localStorage.setItem("retrobridge_lang", newLang);
+    applyTranslations();
+    await loadState(true);
+    if (Object.keys(S.diagResults).length) {
+      await runAudit(null, null, true);
+    }
+    if (S.tab === "help") {
+      await loadHelp();
+    }
+  });
+});
+
+/* ---------- Tab navigation ---------- */
+function switchTab(tab) {
+  S.tab = tab;
+  document.body.setAttribute("data-tab", tab);
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
+  if (tab === "maintenance") { loadLogs(); if (typeof loadMaintenanceStatus === "function") loadMaintenanceStatus(); }
+  if (tab === "help") loadHelp();
+}
+document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+/* ---------- Global state load ---------- */
+async function loadState(keepSelection = true) {
+  const t = T();
+  try {
+    S.state = await api(`/api/state?lang=${encodeURIComponent(S.lang)}`);
+    const st = S.state;
+    const pill = $("rommStatus");
+    if (st.romm_ok) {
+      pill.textContent = t.rommOk;
+      pill.className = "status-pill status-ok";
+      const totalRoms = st.platforms.reduce((a, p) => a + (p.rom_count || 0), 0);
+      const mCol = st.collections.filter((c) => c.kind === "manual").length;
+      const sCol = st.collections.filter((c) => c.kind === "smart").length;
+      $("rommMeta").textContent = tf("metaSummary", { p: st.platforms.length, r: totalRoms, b: st.firmware_total, m: mCol, s: sCol });
+    } else {
+      pill.textContent = t.rommFail;
+      pill.className = "status-pill status-fail";
+      $("rommMeta").textContent = st.romm_error || "";
+    }
+
+    renderRomSidebar();
+    renderBiosSidebar();
+    if (typeof renderDeploySidebar === 'function') renderDeploySidebar();
+    renderMappingSidebar();
+    if (typeof initToolsFromState === "function") initToolsFromState(keepSelection);
+    if (typeof initCurationFromState === "function") initCurationFromState(keepSelection);
+    renderDiagnosticsGrid();
+
+    const prevProjKind = keepSelection ? S.projKind : "rom";
+    const romPresets = st.presets.filter((p) => p.kind === "rom");
+    if (!keepSelection || !S.romPreset) {
+      if (romPresets.length) selectRomPreset(romPresets[0].id, false);
+      else newRomPreset(false);
+    } else {
+      const updated = romPresets.find((p) => p.id === S.romPreset.id);
+      if (updated) selectRomPreset(updated.id, false);
+      else renderRomEditor();
+    }
+
+    const biosPresets = st.presets.filter((p) => p.kind === "bios");
+    if (!keepSelection || !S.biosPreset) {
+      if (biosPresets.length) selectBiosPreset(biosPresets[0].id, false);
+      else newBiosPreset(false);
+    } else {
+      const updated = biosPresets.find((p) => p.id === S.biosPreset.id);
+      if (updated) selectBiosPreset(updated.id, false);
+      else renderBiosEditor();
+    }
+    switchProjectionKind(prevProjKind);
+
+    const deployPresets = st.presets.filter((p) => p.kind === "deploy");
+    if (typeof selectDeployPreset === "function") {
+      if (!keepSelection || !S.deployPreset) {
+        if (deployPresets.length) selectDeployPreset(deployPresets[0].id);
+        else newDeployPreset();
+      } else {
+        const updated = deployPresets.find((p) => p.id === S.deployPreset.id);
+        if (updated) selectDeployPreset(updated.id);
+        else renderDeployEditor();
+      }
+    }
+
+    if (!keepSelection || !S.mapping) {
+      if (st.mappings.length) selectMapping(st.mappings[0].name);
+      else $("mapEditorTitle").textContent = t.selectMappingPrompt;
+    } else if (S.mappingMode === "protected") {
+      selectProtectedDirs();
+    } else {
+      const updated = st.mappings.find((m) => m.name === S.mapping.name);
+      if (updated) selectMapping(updated.name);
+      else renderMappingEditor();
+    }
+
+    if (typeof applyDeployTranslations === "function") applyDeployTranslations();
+    if (typeof loadMaintenanceStatus === "function") loadMaintenanceStatus();
+    if (st.active_job && st.active_job.status === "running") {
+      attachToRunningJob(st.active_job);
+    } else if (!S.activeJob) {
+      setGlobalBusy(false);
+    }
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+
+function formatDuration(seconds) {
+  const sec = Math.max(0, Number(seconds) || 0);
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (v) => String(v).padStart(2, "0");
+  return h > 0 ? `${h}h${pad(m)}m${pad(s)}s` : `${m}m${pad(s)}s`;
+}
+
+const PRESET_PREFIXES = ["project-rom-", "project-bios-", "deploy-rom-", "deploy-bios-"];
+
+function prefixFor(kind, sourceKind = "rom") {
+  if (kind === "bios") return "project-bios-";
+  if (kind === "deploy") return sourceKind === "bios" ? "deploy-bios-" : "deploy-rom-";
+  return "project-rom-";
+}
+
+function stripPresetPrefix(id) {
+  const s = String(id || "").trim();
+  for (const pfx of PRESET_PREFIXES) {
+    if (s.startsWith(pfx)) return s.slice(pfx.length);
+  }
+  return s;
+}
+
+function buildPrefixedId(slugOrId, kind, sourceKind = "rom") {
+  const slug = stripPresetPrefix(slugOrId);
+  return slug ? `${prefixFor(kind, sourceKind)}${slug}` : "";
+}
+
+function nextCopySlug(baseId, kind, sourceKind = "rom") {
+  const clean = stripPresetPrefix(baseId || "preset").replace(/-copy\d*$/i, "") || "preset";
+  const pfx = prefixFor(kind, sourceKind);
+  const existing = new Set((S.state?.presets || []).map((p) => p.id));
+  let cand = `${clean}-copy`;
+  let idx = 2;
+  while (existing.has(pfx + cand)) {
+    cand = `${clean}-copy${idx}`;
+    idx += 1;
+  }
+  return cand;
+}
+
+function setGlobalBusy(busy) {
+  const ids = [
+    "btnDryRom", "btnApplyRom", "btnSaveRom",
+    "btnDryBios", "btnApplyBios", "btnSaveBios",
+    "btnTestDeploy", "btnDryDeploy", "btnPushDeploy", "btnSaveDeploy",
+  ];
+  ids.forEach((id) => {
+    const el = $(id);
+    if (el) el.disabled = Boolean(busy);
+  });
+}
+
+function _jobElapsedSec(job) {
+  if (!job) return 0;
+  if (typeof job._localStartMs === "number") {
+    return Math.max(0, (performance.now() - job._localStartMs) / 1000);
+  }
+  return Math.max(0, Number(job.elapsed) || 0);
+}
+
+function _paintJobUI(job, overrideMsg = null) {
+  const banner = $("globalJobBanner");
+  if (!job) {
+    banner.classList.remove("active");
+    ["romProgressWrap", "biosProgressWrap", "deployProgressWrap"].forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.remove("active");
+    });
+    return;
+  }
+
+  const pct = Math.max(0, Math.min(100, Number(job.percent) || 0));
+  const elapsedStr = formatDuration(_jobElapsedSec(job));
+  const msg = overrideMsg || job.message || "…";
+
+  banner.classList.add("active");
+  $("globalJobLabel").textContent = job.label || job.preset_id || "Job";
+  $("globalJobMsg").textContent = msg;
+  $("globalJobPct").textContent = `${pct}% · ${elapsedStr}`;
+  $("globalJobBar").style.width = `${pct}%`;
+
+  const activePrefix = job.kind === "bios" ? "bios" : (job.kind === "deploy" ? "deploy" : "rom");
+  for (const pfx of ["rom", "bios", "deploy"]) {
+    const wrap = $(`${pfx}ProgressWrap`);
+    if (!wrap) continue;
+    const curId = pfx === "bios" ? S.biosPreset?.id : (pfx === "deploy" ? S.deployPreset?.id : S.romPreset?.id);
+    if (pfx === activePrefix && (!curId || curId === job.preset_id)) {
+      wrap.classList.add("active");
+      $(`${pfx}ProgressMsg`).textContent = msg;
+      $(`${pfx}ProgressPct`).textContent = `${pct}% · ${elapsedStr}`;
+      $(`${pfx}ProgressBar`).style.width = `${pct}%`;
+      $(`${pfx}ReportBadges`).textContent = `${pct}% (${elapsedStr})`;
+    } else {
+      wrap.classList.remove("active");
+    }
+  }
+}
+
+function _applyCompletedJobToTab(snap) {
+  const t = T();
+  const rep = snap.result;
+  const dt = formatDuration(snap.elapsed || _jobElapsedSec(S.activeJob));
+  const isCancelled = snap.status === "cancelled";
+
+  if (snap.status === "error") {
+    const prefix = snap.kind === "bios" ? "bios" : (snap.kind === "deploy" ? "deploy" : "rom");
+    const rEl = $(`${prefix}Report`);
+    if (rEl) rEl.textContent = "ERROR: " + (snap.error || "Job failed");
+    toast(snap.error || "Job failed", "err");
+    return;
+  }
+
+  if (!rep) {
+    if (isCancelled) toast(t.deployCancelled, "err");
+    return;
+  }
+
+  const s = rep.summary || {};
+  if (snap.kind === "rom") {
+    if (rep.mode === "DRY-RUN") S.lastDryRun.rom[snap.preset_id] = { adds: s.adds || 0, updates: s.updates || 0, deletes: s.deletes || 0 };
+    $("romReportBadges").textContent = `${rep.mode} · ${s.total_desired ?? 0} · +${s.adds ?? 0} · ~${s.updates ?? 0} · -${s.deletes ?? 0} · =${s.unchanged ?? 0} (${dt})`;
+    $("romReport").textContent = rep.report_text || "";
+    if (rep.inventory_tsv && S.romPreset && S.romPreset.id === snap.preset_id) {
+      S.romPreset.inventory_exists = true;
+      updateRomTsvButton(S.romPreset, rep.inventory_tsv.filename);
+    }
+    toast(isCancelled ? t.deployCancelled : `${rep.mode} OK`, (isCancelled || s.errors) ? "err" : "ok");
+  } else if (snap.kind === "bios") {
+    if (rep.mode === "DRY-RUN") S.lastDryRun.bios[snap.preset_id] = { adds: s.adds || 0, updates: s.updates || 0, deletes: s.deletes || 0 };
+    $("biosReportBadges").textContent = `${rep.mode} · ${s.total_desired ?? 0} · +${s.adds ?? 0} · ~${s.updates ?? 0} · -${s.deletes ?? 0} · =${s.unchanged ?? 0} (${dt})`;
+    $("biosReport").textContent = rep.report_text || "";
+    if (rep.inventory_tsv && S.biosPreset && S.biosPreset.id === snap.preset_id) {
+      S.biosPreset.inventory_exists = true;
+      updateBiosTsvButton(S.biosPreset, rep.inventory_tsv.filename);
+    }
+    toast(isCancelled ? t.deployCancelled : `${rep.mode} BIOS OK`, (isCancelled || s.errors) ? "err" : "ok");
+  } else if (snap.kind === "deploy") {
+    if (rep.mode === "DRY-RUN" && !isCancelled) {
+      S.lastDryRun.deploy[`${snap.preset_id}|${rep.endpoint || "primary"}|${rep.subfolder || ""}`] = {
+        adds: s.adds || 0, updates: s.updates || 0, deletes: s.deletes || 0,
+      };
+    }
+    $("deployReportBadges").textContent = `${rep.mode || snap.status.toUpperCase()} · +${s.adds ?? 0} · ~${s.updates ?? 0} · -${s.deletes ?? 0} (${dt})`;
+    $("deployReport").textContent = rep.report_text || "";
+    const delWarn = $("deployDelWarn");
+    if (rep.mode === "DRY-RUN" && (s.deletes || 0) > 0) {
+      delWarn.textContent = tf("deployDelBanner", { n: s.deletes });
+      delWarn.classList.add("show");
+    }
+    toast(isCancelled ? t.deployCancelled : `${rep.mode} OK`, (isCancelled || s.errors) ? "err" : "ok");
+  }
+}
+
+async function stopActiveJob() {
+  if (!S.activeJob?.job_id) return;
+  const jid = S.activeJob.job_id;
+  ["btnGlobalJobStop", "btnStopRom", "btnStopBios", "btnStopDeploy"].forEach((id) => {
+    const b = $(id);
+    if (b) b.disabled = true;
+  });
+  try {
+    await api(`/api/jobs/${encodeURIComponent(jid)}/cancel`, { method: "POST" });
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+
+async function attachToRunningJob(initialJob) {
+  if (!initialJob?.job_id) return;
+  if (S.activeJob && S.activeJob.job_id === initialJob.job_id) return;
+
+  const seq = ++S._jobPollSeq;
+  const elapsed0 = Number(initialJob.elapsed) || 0;
+  S.activeJob = { ...initialJob, _localStartMs: performance.now() - elapsed0 * 1000 };
+
+  setGlobalBusy(true);
+  ["btnGlobalJobStop", "btnStopRom", "btnStopBios", "btnStopDeploy"].forEach((id) => {
+    const b = $(id);
+    if (b) b.disabled = false;
+  });
+  _paintJobUI(S.activeJob);
+
+  if (S._jobTickTimer) clearInterval(S._jobTickTimer);
+  S._jobTickTimer = setInterval(() => {
+    if (S.activeJob && S._jobPollSeq === seq) _paintJobUI(S.activeJob);
+  }, 300);
+
+  let netErrs = 0;
+  const MAX_NET_ERRS = 8;
+
+  try {
+    while (S._jobPollSeq === seq) {
+      await new Promise((r) => setTimeout(r, netErrs > 0 ? 1500 : 400));
+      if (S._jobPollSeq !== seq) return;
+      let snap;
+      try {
+        snap = await api(`/api/jobs/${encodeURIComponent(initialJob.job_id)}`);
+        netErrs = 0;
+      } catch (err) {
+        netErrs += 1;
+        if (netErrs <= MAX_NET_ERRS) {
+          _paintJobUI(S.activeJob, tf("reconnecting", { n: netErrs, max: MAX_NET_ERRS }));
+          continue;
+        }
+        throw err;
+      }
+
+      if (S._jobPollSeq !== seq) return;
+      const prevStart = S.activeJob._localStartMs;
+      S.activeJob = { ...snap, _localStartMs: prevStart };
+      _paintJobUI(S.activeJob);
+
+      if (snap.status !== "running") {
+        _applyCompletedJobToTab(snap);
+        if (typeof loadMaintenanceStatus === "function") loadMaintenanceStatus();
+        break;
+      }
+    }
+  } catch (err) {
+    toast(err.message, "err");
+  } finally {
+    if (S._jobPollSeq === seq) {
+      if (S._jobTickTimer) { clearInterval(S._jobTickTimer); S._jobTickTimer = null; }
+      const finishedKind = S.activeJob?.kind;
+      S.activeJob = null;
+      setGlobalBusy(false);
+      setTimeout(() => {
+        if (!S.activeJob) {
+          _paintJobUI(null);
+          if (finishedKind && typeof loadMaintenanceStatus === "function") loadMaintenanceStatus();
+        }
+      }, 650);
+    }
+  }
+}
+
+$("btnGlobalJobStop").addEventListener("click", stopActiveJob);
+$("btnStopRom").addEventListener("click", stopActiveJob);
+$("btnStopBios").addEventListener("click", stopActiveJob);
+$("btnStopDeploy").addEventListener("click", stopActiveJob);
+$("btnGlobalJobView").addEventListener("click", () => {
+  const j = S.activeJob;
+  if (!j) return;
+  if (j.kind === "deploy") {
+    switchTab("deploy");
+    if (typeof selectDeployPreset === "function") selectDeployPreset(j.preset_id);
+  } else {
+    switchTab("projection");
+    if (j.kind === "bios" && typeof selectBiosPreset === "function") selectBiosPreset(j.preset_id, true);
+    else if (typeof selectRomPreset === "function") selectRomPreset(j.preset_id, true);
+  }
+  _paintJobUI(j);
+});
+
+function openConfirmModal({ title, meta = "", effects = [], bannerText = "", bannerType = "warn", dryNoteText = "", dryNoteType = "info", confirmLabel = "", danger = false }) {
+  return new Promise((resolve) => {
+    const t = T();
+    const backdrop = $("rbConfirmBackdrop");
+    $("rbConfirmTitle").textContent = title || "Confirm";
+
+    const metaEl = $("rbConfirmMeta");
+    if (meta) {
+      metaEl.textContent = meta;
+      metaEl.style.display = "block";
+    } else {
+      metaEl.style.display = "none";
+    }
+
+    const effEl = $("rbConfirmEffects");
+    if (effects && effects.length) {
+      effEl.innerHTML = effects.map((line) => `<li>${esc(line)}</li>`).join("");
+      effEl.style.display = "block";
+    } else {
+      effEl.style.display = "none";
+    }
+
+    const banEl = $("rbConfirmBanner");
+    if (bannerText) {
+      banEl.textContent = bannerText;
+      banEl.className = bannerType === "ok" ? "rb-modal-ok" : (bannerType === "info" ? "rb-modal-info" : "rb-modal-warn");
+      banEl.style.display = "block";
+    } else {
+      banEl.style.display = "none";
+    }
+
+    const dryEl = $("rbConfirmDryNote");
+    if (dryNoteText) {
+      dryEl.textContent = dryNoteText;
+      dryEl.className = dryNoteType === "ok" ? "rb-modal-ok" : "rb-modal-info";
+      dryEl.style.display = "block";
+    } else {
+      dryEl.style.display = "none";
+    }
+
+    const okBtn = $("rbConfirmOk");
+    const cancelBtn = $("rbConfirmCancel");
+    cancelBtn.textContent = t.modalCancelBtn;
+    okBtn.textContent = confirmLabel || "OK";
+    okBtn.className = danger ? "btn-danger" : "btn-success";
+
+    const close = (ans) => {
+      backdrop.classList.remove("open");
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      backdrop.onclick = null;
+      document.removeEventListener("keydown", onKey);
+      resolve(ans);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") close(false);
+    };
+
+    okBtn.onclick = () => close(true);
+    cancelBtn.onclick = () => close(false);
+    backdrop.onclick = (e) => { if (e.target === backdrop) close(false); };
+    document.addEventListener("keydown", onKey);
+    backdrop.classList.add("open");
+    cancelBtn.focus();
+  });
+}
+
+async function startAndTrackProjection({ kind, presetId, applyMode, initialMsg, prefix }) {
+  if (S.activeJob) {
+    toast(T().jobAlreadyRunning, "err");
+    return;
+  }
+  const reportEl = $(`${prefix}Report`);
+  reportEl.textContent = initialMsg;
+  const start = await api(
+    `/api/presets/${encodeURIComponent(presetId)}/${applyMode ? "apply" : "dry-run"}?kind=${kind}&lang=${encodeURIComponent(S.lang)}&async=1`,
+    { method: "POST" }
+  );
+  await attachToRunningJob(start);
+}

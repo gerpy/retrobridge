@@ -1,0 +1,47 @@
+# RetroBridge v0.9.0 — Production Docker Compose Definition
+# Author / Credits : Tokumeino (vibe-coded with Gemini)
+# Date             : 12/2026
+#
+# Quick start:
+#   1. cp .env.template .env
+#   2. Edit .env with your RomM URL, API token, and host paths
+#   3. docker compose up -d --build
+
+services:
+  retrobridge:
+    build: .
+    image: retrobridge:0.9.0
+    container_name: retrobridge
+    restart: unless-stopped
+    # Match the UID:GID used by your RomM container (check with: docker exec romm id)
+    user: "${PUID:-1000}:${PGID:-1000}"
+    working_dir: /app
+    command: ["python3", "-u", "/app/server.py"]
+    environment:
+      - TZ=${TZ:-UTC}
+      - ROMM_URL=${ROMM_URL:?ROMM_URL must be set in .env}
+      - ROMM_API_TOKEN=${ROMM_API_TOKEN:?ROMM_API_TOKEN must be set in .env}
+      - ROMS_ROOT=/roms
+      - BIOS_ROOT=/bios
+      - DATA_DIR=/data
+      - WEB_PORT=7677
+      - DASHBOARD_USER=${DASHBOARD_USER:-}
+      - DASHBOARD_PASS=${DASHBOARD_PASS:-}
+      - AUTO_RELOAD=${AUTO_RELOAD:-0}
+    ports:
+      - "${DASHBOARD_PORT:-7677}:7677"
+    volumes:
+      # Single persistent volume for presets, editable mappings, secrets, config, and logs
+      - ${DATA_PATH:-./data}:/data
+      # Single mount for ROMs/Master + ROMs/Projections (required for zero-copy hardlinks)
+      - ${ROMS_PATH:?ROMS_PATH must be set in .env}:/roms
+      # Single mount for BIOS/Master (RomM) + BIOS/Projections/<Target> (RetroBridge copies)
+      - ${BIOS_PATH:?BIOS_PATH must be set in .env}:/bios
+    networks:
+      - romm-net
+
+# Must match the external Docker network shared with your RomM container
+networks:
+  romm-net:
+    name: ${ROMM_NETWORK:-romm-net}
+    external: true

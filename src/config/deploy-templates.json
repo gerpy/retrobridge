@@ -1,0 +1,84 @@
+{
+  "es-de": {
+    "label": "ES-DE (Android / Desktop)",
+    "patterns": [
+      ".stfolder/**",
+      ".nomedia",
+      ".syncthing.*.tmp",
+      "media/**",
+      "downloaded_media/**",
+      "gamelists/**"
+    ]
+  },
+  "spruce-os": {
+    "label": "Spruce OS (Miyoo)",
+    "patterns": [
+      "Imgs/**",
+      "Imgs_*/**",
+      "gamelist*",
+      "nolist*",
+      "miyoogamelist.xml",
+      "*.db",
+      "Saves/**",
+      "States/**",
+      "*.srm",
+      "*.sav",
+      "*.state*"
+    ]
+  },
+  "onion": {
+    "label": "OnionOS (Miyoo)",
+    "patterns": [
+      "Imgs/**",
+      "miyoogamelist.xml",
+      "*_cache*.db",
+      "*.db",
+      "Saves/**",
+      "States/**"
+    ]
+  },
+  "muos": {
+    "label": "muOS / MustardOS",
+    "patterns": [
+      ".stfolder/**",
+      ".nomedia",
+      "catalogue/**",
+      "save/**"
+    ]
+  },
+  "knulli-batocera": {
+    "label": "KNULLI / Batocera",
+    "patterns": [
+      "images/**",
+      "videos/**",
+      "manuals/**",
+      "gamelist.xml",
+      "gamelist.xml.old",
+      "*.srm",
+      "*.state*"
+    ]
+  },
+  "arkos-rocknix": {
+    "label": "ArkOS / ROCKNIX",
+    "patterns": [
+      "images/**",
+      "videos/**",
+      "manuals/**",
+      "media/**",
+      "gamelist.xml",
+      "*.srm",
+      "*.sav",
+      "*.state*"
+    ]
+  },
+  "minui-nextui": {
+    "label": "MinUI / NextUI",
+    "patterns": [
+      ".res/**",
+      ".media/**",
+      ".userdata/**",
+      "map.txt",
+      "*.disabled/**"
+    ]
+  }
+}

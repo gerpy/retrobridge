@@ -1,0 +1,17 @@
+# RetroBridge v0.9.0 — Local Development Compose Override
+# Author / Credits : Tokumeino (vibe-coded with Gemini)
+# Date             : 12/2026
+#
+# Mounts ./src read-only over /app and enables the supervisor auto-reload loop so
+# edits to Python, HTML, CSS, or JS files restart the web worker immediately without
+# rebuilding the Docker image.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+services:
+  retrobridge:
+    environment:
+      - AUTO_RELOAD=1
+    volumes:
+      - ./src:/app:ro

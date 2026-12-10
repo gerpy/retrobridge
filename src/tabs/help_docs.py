@@ -1,0 +1,23 @@
+"""
+RetroBridge Tab — Multilingual Help Documentation Loader (EN / ES / FR)
+
+Author / Credits : Tokumeino (vibe-coded with Gemini)
+Date             : 12/2026
+"""
+
+from core import config, i18n
+
+
+def load_help_markdown(lang: str = "en") -> dict:
+    """Load the localized HELP_<lang>.md document from app/docs/ with English fallback."""
+    l = i18n.norm_lang(lang)
+    help_path = config.DOCS_DIR / f"HELP_{l}.md"
+    if not help_path.is_file():
+        help_path = config.DOCS_DIR / "HELP_en.md"
+    if not help_path.is_file():
+        raise FileNotFoundError(f"Help file not found: {help_path.name}")
+    return {
+        "lang": l,
+        "filename": help_path.name,
+        "content": help_path.read_text(encoding="utf-8", errors="replace"),
+    }
