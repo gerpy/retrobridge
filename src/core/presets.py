@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge Core — Flat Prefixed Preset Storage
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Stores all presets flat inside /data/presets/ with mandatory type prefixes:
                      - project-rom-<slug>.json   (ROM projection)
                      - project-bios-<slug>.json  (BIOS projection)

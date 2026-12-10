@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge — Command-Line Interface Wrapper
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Executes ROM/BIOS projections (dry-run or apply), lists saved
                    presets, or runs the full health audit from SSH / cron.
 """

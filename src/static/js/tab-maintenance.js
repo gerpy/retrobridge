@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — Maintenance Tab UI (backed by app/tabs/maintenance.py) */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 /* ==================== TAB MAINTENANCE ==================== */
 // Render the 8-point Health Audit cards with per-check re-test buttons
 function renderDiagnosticsGrid() {

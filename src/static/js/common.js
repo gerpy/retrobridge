@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — Shared State, API Helper, Centralized i18n & Async Job Runner */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 const savedLang = (localStorage.getItem("retrobridge_lang") || (navigator.language || "en").slice(0, 2)).toLowerCase();
 const S = {
   lang: ["en", "es", "fr"].includes(savedLang) ? savedLang : "en",

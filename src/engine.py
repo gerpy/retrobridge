@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge v0.9.0 — CLI Engine Facade
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Thin re-export facade over core/* and tabs/* used by scripts/project.py
                    and ad-hoc administrative CLI commands.
 """

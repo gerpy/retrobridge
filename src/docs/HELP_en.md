@@ -1,6 +1,6 @@
 # RetroBridge — User Guide
 
-Version 0.9.2 · Author / Credits: **Tokumeino** *(vibe-coded with Gemini)*
+Version 0.9.3 · License: [GPL-3.0](https://github.com/gerpy/retrobridge/blob/main/LICENSE) · Author / Credits: **Tokumeino** *(vibe-coded with Gemini)*
 
 ---
 
@@ -16,7 +16,7 @@ RetroBridge bridges your central **RomM** library on a NAS and your emulation ha
 
 ---
 
-## 2. Feature List (v0.9.2)
+## 2. Feature List (v0.9.3)
 
 - **Lightweight, database-free architecture:** flat JSON presets (`/data/presets/`), isolated secrets (`/data/`), pure Python 3.12 stdlib + `rclone`, and zero-copy ROM hardlinks on a shared volume.
 - **Native RomM `>= 5.5.2` compliance:** direct support for emulator-family arcade platforms (`fbneo`, `fba`, `mame`, `mame-advmame`, `neogeomvs`, `neogeoaes`, `arcade`), lightweight catalog fetches (`with_provider_metadata=false`), and minimum-version checking in the Health Audit.

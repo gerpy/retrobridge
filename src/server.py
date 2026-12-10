@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge v0.9.0 — Managed Supervisor, Startup Validator & Persistent Log Capture
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Validates required environment variables, seeds default OS mappings
                    into /data/mappings on first boot (without overwriting or restoring
                    user-edited/deleted files), launches web.py with log capture and

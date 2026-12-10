@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — Utility Tools Tab (ROM Lists Exporter, Collection Builder & Importer) */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 /* ==================== TAB TOOLS ==================== */
 
 const TOOLS_IDB_NAME = "retrobridge_tools_db";

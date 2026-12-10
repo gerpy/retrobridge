@@ -1,4 +1,4 @@
-# RetroBridge v0.9.2 — Production Docker Compose Definition
+# RetroBridge v0.9.3 — Production Docker Compose Definition
 # Author / Credits : Tokumeino (vibe-coded with Gemini)
 # Date             : 12/2026
 #
@@ -10,7 +10,7 @@
 services:
   retrobridge:
     build: .
-    image: retrobridge:0.9.2
+    image: retrobridge:0.9.3
     container_name: retrobridge
     restart: unless-stopped
     # Match the UID:GID used by your RomM container (check with: docker exec romm id)

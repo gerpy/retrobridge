@@ -150,6 +150,7 @@ retrobridge/
 ├── Dockerfile                         # Python 3.12-slim + rclone 1.68 + COPY src/ /app/
 ├── docker-compose.yml                 # Production compose driven 100% by .env
 ├── docker-compose.dev.yml             # Local dev override (./src:/app:ro + AUTO_RELOAD=1)
+├── LICENSE                            # GNU General Public License v3.0
 ├── README.md
 ├── docs/assets/retrobridge-demo.gif   # README preview animation (excluded from Docker builds)
 ├── src/                               # Versioned application code & read-only defaults
@@ -183,3 +184,7 @@ retrobridge/
 - **ACL preservation:** RetroBridge never invokes `chmod`; permissions follow `PUID:PGID`.
 - **Safe SFTP & secrets:** Passwords are stored obscured via `rclone obscure` in `/data/deploy-secrets.json` and passed exclusively via the `RCLONE_SFTP_PASS` environment variable (never CLI arguments). `--delete-excluded` is never passed to `rclone`, and BIOS deploy presets default to `rclone copy`.
 - **Fail-fast startup validation:** Rejects missing or placeholder `ROMM_URL` / `ROMM_API_TOKEN` values on startup with a clear error message.
+
+---
+
+<sub>Licensed under the <a href="LICENSE">GNU General Public License v3.0 (GPL-3.0-or-later)</a>.</sub>

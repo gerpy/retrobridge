@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge Core — Resilient Single-Job Engine, Disk Persistence & Crash Recovery
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Enforces a strict global single-job lock (no two projections
                    or SFTP pushes can overlap), persists job state to
                    /data/jobs-state.json so page reloads reconnect seamlessly,

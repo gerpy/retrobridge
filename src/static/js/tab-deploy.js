@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — SFTP Deploy (rclone Push) Tab */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 
 function applyDeployTranslations() {
   const t = T();

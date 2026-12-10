@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge v0.9.0 — Thin HTTP Orchestrator & REST Router
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Serves ui.html, static frontend assets (/static/*), icons,
                    and routes REST API calls to the modular core/* and tabs/*
                    packages with optional HTTP Basic Auth.

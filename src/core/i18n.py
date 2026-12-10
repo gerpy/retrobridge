@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge Core — Centralized Multilingual Translation Store
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Loads app/config/translations.json once (with mtime-based
                    hot reloading), provides backend interpolation via t(),
                    and exports the UI dictionary for GET /api/i18n.

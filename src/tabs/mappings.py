@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge Tab — OS Mappings (roms-*.tsv, bios-*.tsv) & Protected Folder Packs
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Manages user-editable OS mapping tables stored under /data/mappings/
                    with one-time seeding tracked via .seeded.json so git pulls never
                    overwrite edited mappings or recreate user-deleted/renamed tables,

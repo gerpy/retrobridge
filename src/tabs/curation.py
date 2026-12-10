@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 r"""
 RetroBridge Tab — Curation Audits (Coverage, Modular Arcade Parity, Unified Duplicates, Hygiene)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Provides four read-only curation diagnostic engines bridging RomM 5.5.2+,
                    saved projection presets (/data/presets/project-rom-*.json), and the read-only
                    ROMs/Master filesystem:

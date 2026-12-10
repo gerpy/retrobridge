@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 RetroBridge Core — Configuration, Paths, Constants & Startup Validation
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Centralizes runtime paths, RomM >= 5.5.2 compatibility constants,
                    bundled default template locations, strict path-traversal guards,
                    and fail-fast startup environment validation.
@@ -13,7 +15,7 @@ import re
 from pathlib import Path
 
 # Application version and minimum supported RomM backend release
-APP_VERSION = "0.9.2"
+APP_VERSION = "0.9.3"
 MIN_ROMM_VERSION = (5, 5, 2)
 USER_AGENT = f"retrobridge/{APP_VERSION}"
 

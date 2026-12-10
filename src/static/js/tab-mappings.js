@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — OS Mappings & Protected Folders Tab */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 
 function _mappingPrefix(kind) {
   return kind === "bios" ? "bios-" : "roms-";

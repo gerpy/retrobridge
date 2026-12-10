@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — Help Markdown Viewer Tab */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 /* ==================== TAB HELP (MARKDOWN RENDERER) ==================== */
 /**
  * Render inline Markdown (`code`, [links](url), **bold**, and *italic*).

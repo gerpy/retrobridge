@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — ROMs Tab */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 /* ==================== TAB ROMs ==================== */
 function renderRomSidebar() {
   const list = $("romPresetList");

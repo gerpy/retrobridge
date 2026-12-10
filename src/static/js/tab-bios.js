@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — BIOS Tab */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 /* ==================== TAB BIOS ==================== */
 function renderBiosSidebar() {
   const list = $("biosPresetList");

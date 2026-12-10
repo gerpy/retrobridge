@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 r"""
 RetroBridge Tab — Standalone Utility Tools (ROM Lists Exporter, Collection Builder & Importer)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
+License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Provides three standalone utilities working directly against RomM:
                    1. ROM Lists Export ("rom_lists"): exports readable .txt files
                       ("[platform/subfolder] rom.ext | Game Title", default) or 4-column

@@ -1,4 +1,5 @@
 /* RetroBridge v0.9.0 — Curation Audits UI (Platform Filters, Clear Arcade A/B, Unified Duplicates, Hygiene) */
+/* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 /* ==================== TAB TOOLS : CURATION AUDITS ==================== */
 
 const CURATION_PANELS = {
