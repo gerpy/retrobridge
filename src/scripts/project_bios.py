@@ -25,31 +25,22 @@ if _APP_DIR not in sys.path:
     sys.path.insert(0, _APP_DIR)
 from typing import Callable
 
-from core import catalog, config, fs, i18n, logging_store, mappings, presets, romm_client
+from core import catalog, config, fs, i18n, logging_store, mappings, presets, reports, romm_client
 
 
 # ---------- Preset Normalization & Validation ----------
 
 def normalize_bios_preset(data: dict) -> dict:
     """Normalize a raw BIOS preset dict into the canonical v1 schema with safe defaults."""
-    if "platforms" in data and isinstance(data.get("platforms"), dict):
-        plat_cfg = data["platforms"]
-        mode = "all_except" if plat_cfg.get("mode") == "all_except" else "include_only"
-        selected = sorted({str(x).strip() for x in plat_cfg.get("selected", []) if str(x).strip()})
-    else:
-        mode, selected = "include_only", []
-
     raw_map = (data.get("os_mapping") or "").strip()
     os_mapping = Path(raw_map).name if raw_map else ""
     return {
-        "schema_version": 1,
-        "kind": "bios",
-        "id": data.get("id", ""),
+        "schema_version": 1, "kind": "bios", "id": data.get("id", ""),
         "name": (data.get("name") or data.get("id") or "").strip(),
         "os_mapping": os_mapping,
         "target_subdir": (data.get("target_subdir") or "").strip().strip("/"),
         "prune_unmanaged": bool(data.get("prune_unmanaged", False)),
-        "platforms": {"mode": mode, "selected": selected},
+        "platforms": catalog.normalize_platform_filter(data.get("platforms"), default_mode="include_only"),
     }
 
 
@@ -372,6 +363,25 @@ def _apply_bios_changes(
 
 # ---------- Public BIOS Projection Orchestrator ----------
 
+def _persist_bios_manifest_and_tsv(
+    preset: dict, os_mapping: str, target_dir: Path, manifest_path: Path,
+    desired: dict[str, dict], new_meta: dict[str, dict],
+    progress_cb: Callable | None, lang: str, warnings: list[str],
+) -> dict | None:
+    """Atomically write `.retrobridge-bios-manifest.json` and `<Target>.tsv` after a clean apply."""
+    payload = {
+        "kind": "bios", "preset_id": preset["id"], "preset_name": preset.get("name"),
+        "os_mapping": os_mapping, "files": sorted(desired.keys()), "file_meta": new_meta,
+    }
+    fs.write_atomic_text(manifest_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    fs.emit_progress(progress_cb, 95, i18n.t(lang, "bios_inventory", name=target_dir.name))
+    try:
+        return write_bios_inventory_tsv(target_dir, file_meta=new_meta)
+    except Exception as exc:
+        warnings.append(f"BIOS inventory TSV export failed: {exc}")
+        return None
+
+
 def project_bios_preset(
     preset: dict,
     apply: bool = False,
@@ -388,9 +398,7 @@ def project_bios_preset(
         fs.emit_progress(progress_cb, 5, i18n.t(l, "bios_reading"))
         os_mapping = (preset.get("os_mapping") or "").strip()
         mapping = mappings.load_mapping_tsv(os_mapping) if os_mapping else {}
-        platforms = romm_client.fetch_platforms()
-        firmwares = romm_client.fetch_firmwares(platforms)
-
+        firmwares = romm_client.fetch_firmwares(romm_client.fetch_platforms())
         desired, collisions, excluded_by_mapping, unmapped_platforms = _build_desired_bios_plan(
             firmwares, preset["platforms"], os_mapping, mapping
         )
@@ -415,69 +423,37 @@ def project_bios_preset(
                 desired, target_dir, adds, updates, deletes, new_meta, progress_cb, l, cancel_check
             )
             if not errors and not cancelled:
-                payload = {
-                    "kind": "bios",
-                    "preset_id": preset["id"],
-                    "preset_name": preset.get("name"),
-                    "os_mapping": os_mapping,
-                    "files": sorted(desired.keys()),
-                    "file_meta": new_meta,
-                }
-                fs.write_atomic_text(manifest_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
-                fs.emit_progress(progress_cb, 95, i18n.t(l, "bios_inventory", name=target_dir.name))
-                try:
-                    inventory_info = write_bios_inventory_tsv(target_dir, file_meta=new_meta)
-                except Exception as exc:
-                    warnings.append(f"BIOS inventory TSV export failed: {exc}")
+                inventory_info = _persist_bios_manifest_and_tsv(
+                    preset, os_mapping, target_dir, manifest_path, desired, new_meta, progress_cb, l, warnings
+                )
 
         fs.emit_progress(progress_cb, 100, i18n.t(l, "done"))
         mode_str = "CANCELLED" if cancelled else ("APPLY" if apply else "DRY-RUN")
         logging_store.append_log(
-            "bios",
-            "ERROR" if errors else "INFO",
+            "bios", "ERROR" if errors else "INFO",
             f"[{mode_str}] preset='{preset['id']}' target='{target_dir}' total={len(desired)} "
             f"+{len(adds)} ~{len(updates)} -{len(deletes)} ={len(unchanged)} "
             f"(cached={cached_hits}, hashed={hashed_checks}) errors={len(errors)}",
         )
 
         return {
-            "mode": mode_str,
-            "cancelled": cancelled,
-            "kind": "bios",
-            "preset_id": preset["id"],
-            "preset_name": preset.get("name"),
-            "target_dir": str(target_dir),
+            "mode": mode_str, "cancelled": cancelled, "kind": "bios",
+            "preset_id": preset["id"], "preset_name": preset.get("name"), "target_dir": str(target_dir),
             "summary": {
-                "total_desired": len(desired),
-                "adds": len(adds),
-                "updates": len(updates),
-                "deletes": len(deletes),
-                "unchanged": len(unchanged),
-                "unmanaged": len(unmanaged_files),
-                "deduped_homonyms": 0,
-                "collisions": len(collisions),
-                "excluded_by_mapping": len(excluded_by_mapping),
-                "errors": len(errors),
+                "total_desired": len(desired), "adds": len(adds), "updates": len(updates),
+                "deletes": len(deletes), "unchanged": len(unchanged), "unmanaged": len(unmanaged_files),
+                "deduped_homonyms": 0, "collisions": len(collisions),
+                "excluded_by_mapping": len(excluded_by_mapping), "errors": len(errors),
             },
-            "excluded_by_mapping": excluded_by_mapping,
-            "adds": adds,
-            "updates": updates,
-            "deletes": deletes,
-            "unmanaged_files": unmanaged_files,
-            "deduped_homonyms": [],
-            "collisions": collisions,
-            "unmapped_platforms": sorted(unmapped_platforms),
-            "missing_on_disk": [],
-            "inventory_tsv": inventory_info,
-            "warnings": warnings,
-            "errors": errors,
+            "excluded_by_mapping": excluded_by_mapping, "adds": adds, "updates": updates,
+            "deletes": deletes, "unmanaged_files": unmanaged_files, "deduped_homonyms": [],
+            "collisions": collisions, "unmapped_platforms": sorted(unmapped_platforms),
+            "missing_on_disk": [], "inventory_tsv": inventory_info, "warnings": warnings, "errors": errors,
         }
 
 
 def main() -> None:
     """Run a BIOS projection preset directly from the command line."""
-    from scripts import project_roms
-
     parser = argparse.ArgumentParser(description="RetroBridge CLI: BIOS projection (MD5-verified API copies).")
     parser.add_argument("preset_id", help="BIOS preset ID (e.g. project-bios-my-handheld)")
     parser.add_argument("--apply", action="store_true", help="Apply changes on disk (default: dry-run)")
@@ -489,7 +465,7 @@ def main() -> None:
     mappings.ensure_mappings_seeded()
     preset = presets.load_preset(args.preset_id, kind="bios")
     rep = project_bios_preset(preset, apply=args.apply, lang=args.lang)
-    print(project_roms.format_report_text(rep, max_items=999999 if args.all else 80, lang=args.lang))
+    print(reports.format_projection_report(rep, max_items=999999 if args.all else 80, lang=args.lang))
     if rep.get("errors"):
         sys.exit(1)
 

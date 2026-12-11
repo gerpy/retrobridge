@@ -249,6 +249,47 @@ def same_inode(a: Path, b: Path) -> bool:
         return False
 
 
+def _hl_fail(result: dict, reason: str, msg: str) -> dict:
+    """Record a hardlink diagnostic failure reason/message and return the result dict."""
+    result["details"].append(msg)
+    result["reason"] = reason
+    result["error"] = msg
+    return result
+
+
+def _probe_hardlink_file(sample: Path, proj: Path, result: dict) -> dict:
+    """Create and immediately remove a temporary os.link() probe against `sample` inside `proj`."""
+    probe = proj / f".retrobridge-hl-test-{os.getpid()}-{threading.get_ident()}"
+    try:
+        if probe.exists():
+            probe.unlink()
+        os.link(sample, probe)
+        same = same_inode(sample, probe)
+        probe.unlink()
+        if same:
+            result["details"].append(f"os.link() succeeded with shared inode ({sample.name}).")
+            result["ok"] = True
+            result["status"] = "ok"
+            result["reason"] = "ok"
+            return result
+        return _hl_fail(result, "different_inode", "os.link() created a file with a different inode (filesystem does not share hardlink inodes).")
+    except OSError as exc:
+        try:
+            if probe.exists():
+                probe.unlink()
+        except OSError:
+            pass
+        if exc.errno == errno.EXDEV:
+            return _hl_fail(
+                result, "cross_device",
+                f"os.link() failed with EXDEV (cross-device link): {exc}. "
+                "Master and Projections are on different mount points, Docker volumes, or NAS Btrfs shared folders.",
+            )
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            return _hl_fail(result, "permission_denied", f"os.link() failed with permission error: {exc}. Verify PUID:PGID matches RomM and NAS ACLs.")
+        return _hl_fail(result, "link_failed", f"os.link() failed: {exc}")
+
+
 def check_rom_hardlinks() -> dict:
     """Verify that zero-copy os.link() hardlinks actually work between MASTER_DIR and PROJECTIONS_DIR.
 
@@ -258,106 +299,45 @@ def check_rom_hardlinks() -> dict:
     """
     master = config.MASTER_DIR
     proj = config.PROJECTIONS_DIR
-    details: list[str] = []
     result: dict = {
-        "ok": False,
-        "status": "fail",
-        "reason": "",
-        "master_dir": str(master),
-        "projections_dir": str(proj),
-        "master_dev": None,
-        "projections_dev": None,
-        "details": details,
-        "error": "",
+        "ok": False, "status": "fail", "reason": "", "error": "",
+        "master_dir": str(master), "projections_dir": str(proj),
+        "master_dev": None, "projections_dev": None, "details": [],
     }
 
     if not master.is_dir():
-        msg = f"ROMs Master directory not found: {master}"
-        details.append(msg)
-        result["reason"] = "master_missing"
-        result["error"] = msg
-        return result
-
+        return _hl_fail(result, "master_missing", f"ROMs Master directory not found: {master}")
     try:
         proj.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        msg = f"Cannot create/access ROMs Projections directory ({proj}): {exc}"
-        details.append(msg)
-        result["reason"] = "projections_unwritable"
-        result["error"] = msg
-        return result
+        return _hl_fail(result, "projections_unwritable", f"Cannot create/access ROMs Projections directory ({proj}): {exc}")
 
     try:
         dev_m = master.stat().st_dev
         dev_p = proj.stat().st_dev
         result["master_dev"] = dev_m
         result["projections_dev"] = dev_p
-        details.append(f"Master ({master}) st_dev={dev_m} | Projections ({proj}) st_dev={dev_p}")
+        result["details"].append(f"Master ({master}) st_dev={dev_m} | Projections ({proj}) st_dev={dev_p}")
     except OSError as exc:
-        msg = f"Unable to stat Master/Projections directories: {exc}"
-        details.append(msg)
-        result["reason"] = "stat_error"
-        result["error"] = msg
-        return result
+        return _hl_fail(result, "stat_error", f"Unable to stat Master/Projections directories: {exc}")
 
     if dev_m != dev_p:
-        msg = (
+        return _hl_fail(
+            result, "cross_device",
             f"Different filesystems or NAS subvolumes detected (Master st_dev={dev_m} != "
             f"Projections st_dev={dev_p}). Zero-copy hardlinks require both folders on the "
-            "same filesystem / shared folder and mounted under a single Docker volume."
+            "same filesystem / shared folder and mounted under a single Docker volume.",
         )
-        details.append(msg)
-        result["reason"] = "cross_device"
-        result["error"] = msg
-        return result
 
     sample = next((f for f in master.rglob("*") if f.is_file() and not is_junk_file(f)), None)
     if sample is None:
-        details.append(f"No sample ROM file found in {master} to probe os.link().")
+        result["details"].append(f"No sample ROM file found in {master} to probe os.link().")
         result["ok"] = True
         result["status"] = "warn"
         result["reason"] = "empty_master"
         return result
 
-    probe = proj / f".retrobridge-hl-test-{os.getpid()}-{threading.get_ident()}"
-    try:
-        if probe.exists():
-            probe.unlink()
-        os.link(sample, probe)
-        same = same_inode(sample, probe)
-        probe.unlink()
-        if same:
-            details.append(f"os.link() succeeded with shared inode ({sample.name}).")
-            result["ok"] = True
-            result["status"] = "ok"
-            result["reason"] = "ok"
-            return result
-        msg = "os.link() created a file with a different inode (filesystem does not share hardlink inodes)."
-        details.append(msg)
-        result["reason"] = "different_inode"
-        result["error"] = msg
-        return result
-    except OSError as exc:
-        try:
-            if probe.exists():
-                probe.unlink()
-        except OSError:
-            pass
-        if exc.errno == errno.EXDEV:
-            result["reason"] = "cross_device"
-            msg = (
-                f"os.link() failed with EXDEV (cross-device link): {exc}. "
-                "Master and Projections are on different mount points, Docker volumes, or NAS Btrfs shared folders."
-            )
-        elif exc.errno in (errno.EACCES, errno.EPERM):
-            result["reason"] = "permission_denied"
-            msg = f"os.link() failed with permission error: {exc}. Verify PUID:PGID matches RomM and NAS ACLs."
-        else:
-            result["reason"] = "link_failed"
-            msg = f"os.link() failed: {exc}"
-        details.append(msg)
-        result["error"] = msg
-        return result
+    return _probe_hardlink_file(sample, proj, result)
 
 
 def ensure_rom_hardlinks_ready() -> dict:

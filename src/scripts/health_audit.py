@@ -23,7 +23,7 @@ _APP_DIR = str(Path(__file__).resolve().parent.parent)
 if _APP_DIR not in sys.path:
     sys.path.insert(0, _APP_DIR)
 
-from core import catalog, config, fs, i18n, jobs, logging_store, mappings, presets, romm_client
+from core import catalog, config, fs, i18n, jobs, logging_store, mappings, presets, reports, romm_client
 from scripts import deploy_sftp
 
 AUDIT_ORDER = ["romm", "permissions", "hardlinks", "mappings", "arcade", "presets", "projections", "deploy"]
@@ -443,16 +443,6 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
     return {"overall": overall, "checks": checks}
 
 
-def format_audit_text(audit: dict, lang: str = "en") -> str:
-    """Format a health audit result dictionary into a clean CLI report."""
-    lines = [f"=== RetroBridge Health Audit [{audit['overall'].upper()}] ==="]
-    for c in audit["checks"]:
-        lines.append(f"\n[{c['status'].upper():4s}] {c['title']} — {c['summary']}")
-        for d in c.get("details", []):
-            lines.append(f"       {d}")
-    return "\n".join(lines)
-
-
 def main() -> None:
     """Run the 8-point health audit directly from the command line."""
     from scripts import project_bios, project_roms  # noqa: F401 - register rom/bios preset kinds
@@ -467,7 +457,7 @@ def main() -> None:
     mappings.ensure_protected_dirs_seeded()
     deploy_sftp.ensure_deploy_templates_seeded()
     rep = run_health_audit(check_id=args.check, lang=args.lang)
-    print(format_audit_text(rep, lang=args.lang))
+    print(reports.format_audit_text(rep, lang=args.lang))
     sys.exit(1 if rep["overall"] == "fail" else 0)
 
 

@@ -226,6 +226,33 @@ def list_jobs(include_result: bool = False) -> dict:
 
 # ---------- Single-Process Job Execution & Cooperative Cancellation ----------
 
+def _finalize_job_unlocked(job_id: str, cancel_evt: threading.Event, result: Any = None, error: str | None = None) -> None:
+    """Record completion, cancellation, or error state for `job_id` and persist (caller holds _jobs_lock)."""
+    j = _jobs.get(job_id)
+    if not j:
+        return
+    proc = j.get("proc")
+    if error is not None and proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    j["proc"] = None
+    j["pid"] = None
+    j["finished_at_epoch"] = time.time()
+    if error is not None:
+        j["status"] = "cancelled" if cancel_evt.is_set() else "error"
+        j["error"] = error
+    elif cancel_evt.is_set() or (isinstance(result, dict) and result.get("cancelled")):
+        j["status"] = "cancelled"
+        j["result"] = result
+    else:
+        j["status"] = "done"
+        j["percent"] = 100
+        j["result"] = result
+    _persist_unlocked(force=True)
+
+
 def start_job(
     kind: str,
     preset_id: str,
@@ -238,8 +265,6 @@ def start_job(
 ) -> dict:
     """Start a background job if no other job is currently running (strict global concurrency gate)."""
     job_id = uuid.uuid4().hex[:12]
-    init_msg = i18n.t(lang, "starting")
-    now_epoch = time.time()
     cancel_evt = threading.Event()
 
     with _jobs_lock:
@@ -248,28 +273,14 @@ def start_job(
             if existing["status"] == "running":
                 raise JobBusyError(i18n.t(lang, "job_busy", label=existing["label"], percent=existing["percent"]))
 
-        job: dict[str, Any] = {
-            "job_id": job_id,
-            "kind": kind,
-            "source_kind": source_kind,
-            "preset_id": preset_id,
-            "linked_preset_id": linked_preset_id,
-            "mode": mode,
-            "label": label or preset_id,
-            "status": "running",
-            "percent": 0,
-            "message": init_msg,
-            "stats": {},
-            "cancellable": True,
-            "cancel_event": cancel_evt,
-            "proc": None,
-            "pid": None,
-            "started_at_epoch": now_epoch,
-            "finished_at_epoch": None,
-            "result": None,
-            "error": None,
+        _jobs[job_id] = {
+            "job_id": job_id, "kind": kind, "source_kind": source_kind,
+            "preset_id": preset_id, "linked_preset_id": linked_preset_id,
+            "mode": mode, "label": label or preset_id, "status": "running",
+            "percent": 0, "message": i18n.t(lang, "starting"), "stats": {},
+            "cancellable": True, "cancel_event": cancel_evt, "proc": None, "pid": None,
+            "started_at_epoch": time.time(), "finished_at_epoch": None, "result": None, "error": None,
         }
-        _jobs[job_id] = job
         if len(_jobs) > MAX_STORED_JOBS:
             oldest = sorted(_jobs.keys(), key=lambda k: _jobs[k]["started_at_epoch"])[: len(_jobs) - MAX_STORED_JOBS]
             for k in oldest:
@@ -298,49 +309,16 @@ def start_job(
                 j["pid"] = proc.pid if proc is not None else None
                 _persist_unlocked(force=True)
 
-    def _is_cancelled() -> bool:
-        """Return True once the user has requested cooperative cancellation for this job."""
-        return cancel_evt.is_set()
-
     def _runner() -> None:
-        """Execute `worker_fn` on a daemon thread, persisting completion, cancellation, or error state."""
+        """Execute `worker_fn` on a daemon thread and persist final outcome."""
         try:
-            res = worker_fn(_on_progress, _register_proc, _is_cancelled)
+            res = worker_fn(_on_progress, _register_proc, cancel_evt.is_set)
             with _jobs_lock:
-                j = _jobs.get(job_id)
-                if j:
-                    j["proc"] = None
-                    j["pid"] = None
-                    j["finished_at_epoch"] = time.time()
-                    if cancel_evt.is_set() or (isinstance(res, dict) and res.get("cancelled")):
-                        j["status"] = "cancelled"
-                        j["result"] = res
-                    else:
-                        j["status"] = "done"
-                        j["percent"] = 100
-                        j["result"] = res
-                    _persist_unlocked(force=True)
+                _finalize_job_unlocked(job_id, cancel_evt, result=res)
         except Exception as exc:
             traceback.print_exc()
             with _jobs_lock:
-                j = _jobs.get(job_id)
-                if j:
-                    proc = j.get("proc")
-                    if proc is not None and proc.poll() is None:
-                        try:
-                            proc.terminate()
-                        except OSError:
-                            pass
-                    j["proc"] = None
-                    j["pid"] = None
-                    j["finished_at_epoch"] = time.time()
-                    if cancel_evt.is_set():
-                        j["status"] = "cancelled"
-                        j["error"] = str(exc)
-                    else:
-                        j["status"] = "error"
-                        j["error"] = str(exc)
-                    _persist_unlocked(force=True)
+                _finalize_job_unlocked(job_id, cancel_evt, error=str(exc))
 
     threading.Thread(target=_runner, daemon=True).start()
     with _jobs_lock:
@@ -410,46 +388,48 @@ def maintenance_status() -> dict:
     }
 
 
+def _force_terminate_all_jobs() -> tuple[int, list[int], list[str]]:
+    """Force-cancel running jobs, terminate tracked/orphan rclone subprocesses, and clear target locks."""
+    procs_to_kill: list[subprocess.Popen] = []
+    with _jobs_lock:
+        _ensure_loaded_unlocked()
+        for j in list(_jobs.values()):
+            if j["status"] == "running":
+                j["cancel_event"].set()
+                if j.get("proc") is not None:
+                    procs_to_kill.append(j["proc"])
+                j["status"] = "cancelled"
+                j["error"] = "Force-reset from Maintenance tab."
+                j["finished_at_epoch"] = time.time()
+                j["proc"] = None
+                j["pid"] = None
+        cleared_jobs = len(_jobs)
+        _jobs.clear()
+
+    for p in procs_to_kill:
+        if p.poll() is None:
+            try:
+                p.terminate()
+                p.wait(timeout=2)
+            except Exception:
+                try:
+                    p.kill()
+                except OSError:
+                    pass
+
+    killed_pids = [pid for pid in find_orphan_rclone_pids() if _kill_pid_if_rclone(pid)]
+    cleared_locks = fs.force_clear_all_locks()
+    return cleared_jobs, killed_pids, cleared_locks
+
+
 def maintenance_cleanup(force: bool = False) -> dict:
     """Clean temporary files and job history; if `force=True`, also kill stuck processes and reset all locks."""
     killed_pids: list[int] = []
     cleared_locks: list[str] = []
-    cleared_jobs = 0
     removed_files: list[str] = []
 
     if force:
-        procs_to_kill: list[subprocess.Popen] = []
-        with _jobs_lock:
-            _ensure_loaded_unlocked()
-            for j in list(_jobs.values()):
-                if j["status"] == "running":
-                    j["cancel_event"].set()
-                    if j.get("proc") is not None:
-                        procs_to_kill.append(j["proc"])
-                    j["status"] = "cancelled"
-                    j["error"] = "Force-reset from Maintenance tab."
-                    j["finished_at_epoch"] = time.time()
-                    j["proc"] = None
-                    j["pid"] = None
-            cleared_jobs = len(_jobs)
-            _jobs.clear()
-
-        for p in procs_to_kill:
-            if p.poll() is None:
-                try:
-                    p.terminate()
-                    p.wait(timeout=2)
-                except Exception:
-                    try:
-                        p.kill()
-                    except OSError:
-                        pass
-
-        for pid in find_orphan_rclone_pids():
-            if _kill_pid_if_rclone(pid):
-                killed_pids.append(pid)
-
-        cleared_locks = fs.force_clear_all_locks()
+        cleared_jobs, killed_pids, cleared_locks = _force_terminate_all_jobs()
     else:
         with _jobs_lock:
             _ensure_loaded_unlocked()
@@ -478,15 +458,10 @@ def maintenance_cleanup(force: bool = False) -> dict:
             _persist_unlocked(force=True)
 
     logging_store.append_log(
-        "maintenance",
-        "WARN" if force else "INFO",
+        "maintenance", "WARN" if force else "INFO",
         f"Cleanup (force={force}): cleared_jobs={cleared_jobs}, removed_files={len(removed_files)}, cleared_locks={len(cleared_locks)}, killed_pids={killed_pids}",
     )
     return {
-        "force": force,
-        "cleared_jobs": cleared_jobs,
-        "removed_files": removed_files,
-        "cleared_locks": cleared_locks,
-        "killed_pids": killed_pids,
-        "status": maintenance_status(),
+        "force": force, "cleared_jobs": cleared_jobs, "removed_files": removed_files,
+        "cleared_locks": cleared_locks, "killed_pids": killed_pids, "status": maintenance_status(),
     }

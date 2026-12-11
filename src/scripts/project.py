@@ -21,7 +21,7 @@ APP_DIR = Path(__file__).resolve().parent.parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from core import config, fs, mappings, presets
+from core import config, fs, mappings, presets, reports
 from scripts import deploy_sftp, health_audit, project_bios, project_roms
 
 
@@ -86,7 +86,7 @@ def main() -> None:
 
     if args.audit:
         rep = health_audit.run_health_audit(lang=args.lang)
-        print(health_audit.format_audit_text(rep, lang=args.lang))
+        print(reports.format_audit_text(rep, lang=args.lang))
         sys.exit(1 if rep["overall"] == "fail" else 0)
 
     if args.list or not args.preset_id:
@@ -113,7 +113,7 @@ def main() -> None:
     if rep.get("report_text"):
         print(rep["report_text"])
     else:
-        print(project_roms.format_report_text(rep, max_items=999999 if args.all else 80, lang=args.lang))
+        print(reports.format_projection_report(rep, max_items=999999 if args.all else 80, lang=args.lang))
     if rep.get("errors"):
         sys.exit(1)
 

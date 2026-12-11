@@ -152,66 +152,21 @@ function getCurationCategoryDesc(catKey) {
 
 /* ---------- Scope Dropdowns, Platform Filter Grids & Modular Arcade Picker ---------- */
 function renderCurationScopeSelects() {
-  const t = T();
-  const cols = S.state?.collections || [];
-
+  const emptyLbl = T().curScopeAllOpt;
   Object.values(CURATION_PANELS).forEach((cfg) => {
     if (!cfg.scopeSelectId) return;
     const sel = $(cfg.scopeSelectId);
     if (!sel) return;
-    const prev = sel.value || "";
-    const opts = [`<option value="">${esc(t.curScopeAllOpt)}</option>`];
-    for (const c of cols) {
-      const tag = c.kind === "smart" ? t.smartTag : t.manualTag;
-      const isSel = c.ref === prev ? " selected" : "";
-      opts.push(`<option value="${esc(c.ref)}"${isSel}>${esc(c.name)} (${tag} · ${c.rom_count || 0})</option>`);
-    }
-    sel.innerHTML = opts.join("");
+    sel.innerHTML = buildCollectionOptionsHtml(sel.value || "", emptyLbl);
   });
 }
 
 /** Render the shared include/exclude platform checkbox grid for a curation audit panel. */
 function renderCurationPlatFilter(desc) {
-  const cfg = S[desc.stateKey];
-  const allPlats = S.state?.platforms || [];
-  const mode = cfg.mode === "include_only" ? "include_only" : "all_except";
-  const sel = new Set(cfg.selected || []);
-
-  $(desc.modeId).querySelectorAll("button").forEach((b) =>
-    b.classList.toggle("active", b.dataset.mode === mode)
-  );
-
-  const retained = allPlats.filter((p) => (mode === "all_except" ? !sel.has(p.slug) : sel.has(p.slug))).length;
-  $(desc.counterId).textContent =
-    retained === allPlats.length && allPlats.length > 0
-      ? T().cbPlatAllLabel
-      : tf("platformsCount", { n: retained });
-
-  const grid = $(desc.gridId);
-  grid.innerHTML = allPlats
-    .map((pl) => {
-      const checked = sel.has(pl.slug);
-      return `
-        <label class="plat-item ${checked ? "checked" : ""}">
-          <span class="plat-left">
-            <input type="checkbox" data-cur-pf="${esc(desc.stateKey)}|${esc(pl.slug)}" ${checked ? "checked" : ""}>
-            <span class="plat-name" title="${esc(pl.name)} (${esc(pl.slug)})">${esc(pl.slug)}</span>
-          </span>
-          <span class="plat-cnt">${pl.rom_count || 0}</span>
-        </label>
-      `;
-    })
-    .join("");
-
-  grid.querySelectorAll("[data-cur-pf]").forEach((cb) => {
-    cb.addEventListener("change", () => {
-      const slug = cb.dataset.curPf.split("|").slice(1).join("|");
-      const cur = new Set(S[desc.stateKey].selected || []);
-      if (cb.checked) cur.add(slug);
-      else cur.delete(slug);
-      S[desc.stateKey].selected = [...cur].sort();
-      renderCurationPlatFilter(desc);
-    });
+  renderPlatformFilterGrid({
+    modeId: desc.modeId, counterId: desc.counterId, gridId: desc.gridId,
+    platCfg: S[desc.stateKey], defaultMode: "all_except", showAllLabel: true,
+    onChange: () => renderCurationPlatFilter(desc),
   });
 }
 
@@ -337,103 +292,53 @@ function initCurationFromState(keepSelection = false) {
 }
 
 /* ---------- Translations ---------- */
+/** Apply localized labels, hints, and idle placeholders to all 4 curation audit panels. */
 function applyCurationTranslations() {
   const t = T();
-  // Sidebar Card 2
-  $("lblCurationSidebarTitle").textContent = t.curationSidebarTitle;
-  $("lblToolItemCoverage").textContent = t.curCovItem;
-  $("lblToolItemCoverageSub").textContent = t.curCovItemSub;
-  $("lblToolItemArcade").textContent = t.curArcItem;
-  $("lblToolItemArcadeSub").textContent = t.curArcItemSub;
-  $("lblToolItemDuplicates").textContent = t.curDupItem;
-  $("lblToolItemDuplicatesSub").textContent = t.curDupItemSub;
-  $("lblToolItemHygiene").textContent = t.curHygItem;
-  $("lblToolItemHygieneSub").textContent = t.curHygItemSub;
+  bindTextPairs([
+    ["lblCurationSidebarTitle", t.curationSidebarTitle],
+    ["lblToolItemCoverage", t.curCovItem], ["lblToolItemCoverageSub", t.curCovItemSub],
+    ["lblToolItemArcade", t.curArcItem], ["lblToolItemArcadeSub", t.curArcItemSub],
+    ["lblToolItemDuplicates", t.curDupItem], ["lblToolItemDuplicatesSub", t.curDupItemSub],
+    ["lblToolItemHygiene", t.curHygItem], ["lblToolItemHygieneSub", t.curHygItemSub],
+    // Coverage
+    ["lblCurCovTitle", t.curCovItem], ["btnCurCovRun", t.curRunBtn], ["btnCurCovExport", t.curExportTxtBtn],
+    ["btnCurCovCreateCol", t.cbCreateBtn], ["lblCurCovBanner", t.curCovBanner], ["lblCurCovHint", t.curCovHint],
+    ["lblCurCovStep1", t.curCovStep1], ["lblCurCovStep1Hint", t.curCovStep1Hint], ["lblCurCovEditorial", t.curCovEditorial],
+    ["lblCurCovPlatSummary", t.cbPlatSummary], ["btnCurCovModeInc", t.modeInc], ["btnCurCovModeExc", t.modeExc],
+    ["btnCurCovPlatAll", t.checkAll], ["btnCurCovPlatNone", t.uncheckAll], ["lblCurCovColName", t.curColNameLbl], ["lblCurCovReportTitle", t.curReportTitle],
+    // Arcade Parity
+    ["lblCurArcTitle", t.curArcItem], ["btnCurArcRun", t.curRunBtn], ["btnCurArcExport", t.curExportTxtBtn],
+    ["btnCurArcCreateCol", t.cbCreateBtn], ["lblCurArcBanner", t.curArcBanner], ["lblCurArcHint", t.curArcHint],
+    ["lblCurArcNote", t.curArcNote], ["lblCurArcPresets", t.curArcPresetsLbl], ["btnCurArcPresetFbaFbn", t.curArcPresetFbaFbn],
+    ["btnCurArcPresetMame", t.curArcPresetMame], ["btnCurArcSwap", t.curArcSwapBtn], ["lblCurArcStepGroups", t.curArcStepGroups],
+    ["lblCurArcStepGroupsHint", t.curArcStepGroupsHint], ["lblCurArcGroupA", t.curArcGroupA], ["lblCurArcGroupB", t.curArcGroupB],
+    ["lblCurArcColName", t.curColNameLbl], ["lblCurArcReportTitle", t.curArcReportTitle],
+    // Unified Duplicates
+    ["lblCurDupTitle", t.curDupItem], ["btnCurDupRun", t.curRunBtn], ["btnCurDupExport", t.curExportTxtBtn],
+    ["btnCurDupCreateCol", t.cbCreateBtn], ["lblCurDupBanner", t.curDupBanner], ["lblCurDupHint", t.curDupHint],
+    ["lblCurDupLimitNote", t.curDupLimitNote], ["lblCurDupScope", t.curScopeLbl], ["lblCurDupStepOpts", t.curDupStepOpts],
+    ["lblCurDupStepOptsHint", t.curDupStepOptsHint], ["lblCurDupStripEditions", t.curDupStripEditions],
+    ["lblCurDupPatchPairs", t.curDupPatchPairs], ["lblCurDupArcadeVsConsole", t.curDupArcadeVsConsole],
+    ["lblCurDupPlatSummary", t.cbPlatSummary], ["btnCurDupModeInc", t.modeInc], ["btnCurDupModeExc", t.modeExc],
+    ["btnCurDupPlatAll", t.checkAll], ["btnCurDupPlatNone", t.uncheckAll], ["lblCurDupColName", t.curColNameLbl], ["lblCurDupReportTitle", t.curDupReportTitle],
+    // Catalog Hygiene
+    ["lblCurHygTitle", t.curHygItem], ["btnCurHygRun", t.curRunBtn], ["btnCurHygExport", t.curExportTxtBtn],
+    ["btnCurHygCreateCol", t.cbCreateBtn], ["lblCurHygBanner", t.curHygBanner], ["lblCurHygHint", t.curHygHint],
+    ["lblCurHygNote", t.curHygNote], ["lblCurHygStep1", t.curHygStep1], ["lblCurHygStep1Hint", t.curHygStep1Hint],
+    ["lblCurHygScope", t.curScopeLbl], ["lblCurHygPlatSummary", t.cbPlatSummary], ["btnCurHygModeInc", t.modeInc],
+    ["btnCurHygModeExc", t.modeExc], ["btnCurHygPlatAll", t.checkAll], ["btnCurHygPlatNone", t.uncheckAll],
+    ["lblCurHygColName", t.curColNameLbl], ["lblCurHygReportTitle", t.curHygReportTitle],
+  ]);
 
-  // Coverage
-  $("lblCurCovTitle").textContent = t.curCovItem;
-  $("btnCurCovRun").textContent = t.curRunBtn;
-  $("btnCurCovExport").textContent = t.curExportTxtBtn;
-  $("btnCurCovCreateCol").textContent = t.cbCreateBtn;
-  $("lblCurCovBanner").textContent = t.curCovBanner;
-  $("lblCurCovHint").textContent = t.curCovHint;
-  $("lblCurCovStep1").textContent = t.curCovStep1;
-  $("lblCurCovStep1Hint").textContent = t.curCovStep1Hint;
-  $("lblCurCovEditorial").textContent = t.curCovEditorial;
-  $("lblCurCovPlatSummary").textContent = t.cbPlatSummary;
-  $("btnCurCovModeInc").textContent = t.modeInc;
-  $("btnCurCovModeExc").textContent = t.modeExc;
-  $("btnCurCovPlatAll").textContent = t.checkAll;
-  $("btnCurCovPlatNone").textContent = t.uncheckAll;
-  $("lblCurCovColName").textContent = t.curColNameLbl;
-  $("curCovColName").placeholder = t.curCovColPh;
-  $("lblCurCovReportTitle").textContent = t.curReportTitle;
+  bindPlaceholderPairs([
+    ["curCovColName", t.curCovColPh], ["curArcColName", t.curArcColPh],
+    ["curDupColName", t.curDupColPh], ["curHygColName", t.curHygColPh],
+  ]);
+
   if (!S.curationData.coverage) $("curCovReportPre").textContent = t.curCovReadyHint;
-
-  // Arcade Parity
-  $("lblCurArcTitle").textContent = t.curArcItem;
-  $("btnCurArcRun").textContent = t.curRunBtn;
-  $("btnCurArcExport").textContent = t.curExportTxtBtn;
-  $("btnCurArcCreateCol").textContent = t.cbCreateBtn;
-  $("lblCurArcBanner").textContent = t.curArcBanner;
-  $("lblCurArcHint").textContent = t.curArcHint;
-  $("lblCurArcNote").textContent = t.curArcNote;
-  $("lblCurArcPresets").textContent = t.curArcPresetsLbl;
-  $("btnCurArcPresetFbaFbn").textContent = t.curArcPresetFbaFbn;
-  $("btnCurArcPresetMame").textContent = t.curArcPresetMame;
-  $("btnCurArcSwap").textContent = t.curArcSwapBtn;
-  $("lblCurArcStepGroups").textContent = t.curArcStepGroups;
-  $("lblCurArcStepGroupsHint").textContent = t.curArcStepGroupsHint;
-  $("lblCurArcGroupA").textContent = t.curArcGroupA;
-  $("lblCurArcGroupB").textContent = t.curArcGroupB;
-  $("lblCurArcColName").textContent = t.curColNameLbl;
-  $("curArcColName").placeholder = t.curArcColPh;
-  $("lblCurArcReportTitle").textContent = t.curArcReportTitle;
   if (!S.curationData.arcade) $("curArcReportPre").textContent = t.curArcReadyHint;
-
-  // Unified Duplicates
-  $("lblCurDupTitle").textContent = t.curDupItem;
-  $("btnCurDupRun").textContent = t.curRunBtn;
-  $("btnCurDupExport").textContent = t.curExportTxtBtn;
-  $("btnCurDupCreateCol").textContent = t.cbCreateBtn;
-  $("lblCurDupBanner").textContent = t.curDupBanner;
-  $("lblCurDupHint").textContent = t.curDupHint;
-  $("lblCurDupLimitNote").textContent = t.curDupLimitNote;
-  $("lblCurDupScope").textContent = t.curScopeLbl;
-  $("lblCurDupStepOpts").textContent = t.curDupStepOpts;
-  $("lblCurDupStepOptsHint").textContent = t.curDupStepOptsHint;
-  $("lblCurDupStripEditions").textContent = t.curDupStripEditions;
-  $("lblCurDupPatchPairs").textContent = t.curDupPatchPairs;
-  $("lblCurDupArcadeVsConsole").textContent = t.curDupArcadeVsConsole;
-  $("lblCurDupPlatSummary").textContent = t.cbPlatSummary;
-  $("btnCurDupModeInc").textContent = t.modeInc;
-  $("btnCurDupModeExc").textContent = t.modeExc;
-  $("btnCurDupPlatAll").textContent = t.checkAll;
-  $("btnCurDupPlatNone").textContent = t.uncheckAll;
-  $("lblCurDupColName").textContent = t.curColNameLbl;
-  $("curDupColName").placeholder = t.curDupColPh;
-  $("lblCurDupReportTitle").textContent = t.curDupReportTitle;
   if (!S.curationData.duplicates) $("curDupReportPre").textContent = t.curDupReadyHint;
-
-  // Catalog Hygiene
-  $("lblCurHygTitle").textContent = t.curHygItem;
-  $("btnCurHygRun").textContent = t.curRunBtn;
-  $("btnCurHygExport").textContent = t.curExportTxtBtn;
-  $("btnCurHygCreateCol").textContent = t.cbCreateBtn;
-  $("lblCurHygBanner").textContent = t.curHygBanner;
-  $("lblCurHygHint").textContent = t.curHygHint;
-  $("lblCurHygNote").textContent = t.curHygNote;
-  $("lblCurHygStep1").textContent = t.curHygStep1;
-  $("lblCurHygStep1Hint").textContent = t.curHygStep1Hint;
-  $("lblCurHygScope").textContent = t.curScopeLbl;
-  $("lblCurHygPlatSummary").textContent = t.cbPlatSummary;
-  $("btnCurHygModeInc").textContent = t.modeInc;
-  $("btnCurHygModeExc").textContent = t.modeExc;
-  $("btnCurHygPlatAll").textContent = t.checkAll;
-  $("btnCurHygPlatNone").textContent = t.uncheckAll;
-  $("lblCurHygColName").textContent = t.curColNameLbl;
-  $("curHygColName").placeholder = t.curHygColPh;
-  $("lblCurHygReportTitle").textContent = t.curHygReportTitle;
   if (!S.curationData.hygiene) $("curHygReportPre").textContent = t.curHygReadyHint;
 
   if (S.state) {
@@ -454,6 +359,33 @@ function getActiveCurationCat(toolKey) {
   return data.categories.find((c) => c.key === wanted) || data.categories[0];
 }
 
+/** Format the plain-text preview block shown for the currently selected curation audit category. */
+function _formatCurationPreviewText(toolKey, data, active) {
+  const t = T();
+  const headerBits = [getCurationCategoryLabel(active.key), `${active.count}`];
+  if (active.total_size) headerBits.push(active.total_size);
+  const lines = [`=== ${headerBits.join(" · ")} ===`];
+  if (data.scope_collection) lines.push(`${t.curScopedLinePrefix} ${data.scope_collection}`);
+  if (toolKey === "coverage" && Array.isArray(data.projected_presets)) {
+    lines.push(data.projected_presets.length ? `${t.curProjPresetsLbl} ${data.projected_presets.join(", ")}` : t.curNoProjPresets);
+  }
+  if (toolKey === "arcade" && data.counts) {
+    const lblA = (data.labels_a || []).join(", ") || t.curArcNoneSelected;
+    const lblB = (data.labels_b || []).join(", ") || t.curArcNoneSelected;
+    lines.push(`${t.curArcGroupA} (${data.counts.group_a || 0} ${t.toolRowsUnit}) : ${lblA}`);
+    lines.push(`${t.curArcGroupB} (${data.counts.group_b || 0} ${t.toolRowsUnit}) : ${lblB}`);
+  }
+  for (const w of data.warnings || []) lines.push(`[WARN] ${w}`);
+  lines.push("");
+  if (active.lines && active.lines.length) {
+    lines.push(...active.lines);
+    if (active.truncated) lines.push(`... (+${active.total_lines - active.lines.length} ${t.curMoreLines})`);
+  } else {
+    lines.push(t.curEmptyCategory);
+  }
+  return lines.join("\n");
+}
+
 /** Render category summary cards, selected detail report, and RomM audit collection controls. */
 function renderCurationPanel(toolKey, keepInputValue = false) {
   const t = T();
@@ -470,11 +402,7 @@ function renderCurationPanel(toolKey, keepInputValue = false) {
     .map((c) => {
       const isAct = active && c.key === active.key;
       const badgeCls = c.count === 0 ? "pill pill-ok" : "pill pill-accent";
-      const countText =
-        typeof c.cluster_count === "number" && c.count > 0
-          ? tf("curClustersCount", { g: c.cluster_count, n: c.count })
-          : String(c.count);
-      const desc = getCurationCategoryDesc(c.key);
+      const countText = typeof c.cluster_count === "number" && c.count > 0 ? tf("curClustersCount", { g: c.cluster_count, n: c.count }) : String(c.count);
       const sizeHtml = c.total_size ? `<span class="cur-cat-size">${esc(c.total_size)}</span>` : "";
       return `
         <button type="button" class="cur-cat-card ${isAct ? "active" : ""}" data-cur-tool="${esc(toolKey)}" data-cur-cat="${esc(c.key)}">
@@ -482,34 +410,21 @@ function renderCurationPanel(toolKey, keepInputValue = false) {
             <span class="cur-cat-label">${esc(getCurationCategoryLabel(c.key))}</span>
             <span class="${badgeCls}">${esc(countText)}</span>
           </span>
-          <span class="cur-cat-sub">
-            <span>${esc(desc)}</span>
-            ${sizeHtml}
-          </span>
-        </button>
-      `;
+          <span class="cur-cat-sub"><span>${esc(getCurationCategoryDesc(c.key))}</span>${sizeHtml}</span>
+        </button>`;
     })
     .join("");
-
   gridEl.querySelectorAll(".cur-cat-card").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      S.curationSelectedCat[toolKey] = btn.dataset.curCat;
-      renderCurationPanel(toolKey, false);
-    });
+    btn.addEventListener("click", () => { S.curationSelectedCat[toolKey] = btn.dataset.curCat; renderCurationPanel(toolKey, false); });
   });
-
   if (!active) return;
 
   // Reveal collection name bar & status badge only once results exist (avoids stray empty pills)
   const colBarEl = $(cfg.colBarId);
   if (colBarEl) colBarEl.style.display = "grid";
-
   const colInput = $(cfg.colNameId);
-  if (!keepInputValue) {
-    colInput.value = active.default_collection_name || "";
-  }
+  if (!keepInputValue) colInput.value = active.default_collection_name || "";
   colInput.disabled = !active.can_create_collection;
-
   $(cfg.expBtnId).disabled = !(active.txt_content && active.txt_content.trim());
   $(cfg.createBtnId).disabled = !active.can_create_collection;
 
@@ -518,47 +433,11 @@ function renderCurationPanel(toolKey, keepInputValue = false) {
   if (active.can_create_collection) {
     badgeEl.textContent = tf("curActionableBadge", { n: active.rom_ids.length });
     badgeEl.className = "pill pill-accent";
-  } else if (active.count === 0) {
-    badgeEl.textContent = t.curZeroBadge;
-    badgeEl.className = "pill pill-ok";
   } else {
-    badgeEl.textContent = t.curTxtOnlyBadge;
-    badgeEl.className = "pill";
+    badgeEl.textContent = active.count === 0 ? t.curZeroBadge : t.curTxtOnlyBadge;
+    badgeEl.className = active.count === 0 ? "pill pill-ok" : "pill";
   }
-
-  const lines = [];
-  const headerBits = [getCurationCategoryLabel(active.key), `${active.count}`];
-  if (active.total_size) headerBits.push(active.total_size);
-  lines.push(`=== ${headerBits.join(" · ")} ===`);
-  if (data.scope_collection) {
-    lines.push(`${t.curScopedLinePrefix} ${data.scope_collection}`);
-  }
-  if (toolKey === "coverage" && Array.isArray(data.projected_presets)) {
-    lines.push(
-      data.projected_presets.length
-        ? `${t.curProjPresetsLbl} ${data.projected_presets.join(", ")}`
-        : t.curNoProjPresets
-    );
-  }
-  if (toolKey === "arcade" && data.counts) {
-    const lblA = (data.labels_a || []).join(", ") || t.curArcNoneSelected;
-    const lblB = (data.labels_b || []).join(", ") || t.curArcNoneSelected;
-    lines.push(`${t.curArcGroupA} (${data.counts.group_a || 0} ${t.toolRowsUnit}) : ${lblA}`);
-    lines.push(`${t.curArcGroupB} (${data.counts.group_b || 0} ${t.toolRowsUnit}) : ${lblB}`);
-  }
-  for (const w of data.warnings || []) {
-    lines.push(`[WARN] ${w}`);
-  }
-  lines.push("");
-  if (active.lines && active.lines.length) {
-    lines.push(...active.lines);
-    if (active.truncated) {
-      lines.push(`... (+${active.total_lines - active.lines.length} ${t.curMoreLines})`);
-    }
-  } else {
-    lines.push(t.curEmptyCategory);
-  }
-  $(cfg.preId).textContent = lines.join("\n");
+  $(cfg.preId).textContent = _formatCurationPreviewText(toolKey, data, active);
 }
 
 /** Execute the selected read-only curation audit against the backend and display results. */

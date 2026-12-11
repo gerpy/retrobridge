@@ -758,6 +758,38 @@ def _stream_rclone_process(
     return rc_code, round(time.monotonic() - t0, 2), last_stats, adds, updates, deletes, warnings, errors, log_lines
 
 
+def _build_deploy_report_dict(
+    preset: dict, ep_key: str, ep: dict, src_dir: Path, remote_target: str, sub: str,
+    rclone_verb: str, del_mode: str, excludes: dict, elapsed: float, last_stats: dict,
+    adds: list[str], updates: list[str], deletes: list[str], warnings: list[str],
+    errors: list[str], log_lines: list[str], apply: bool, was_cancelled: bool, lang: str,
+) -> dict:
+    """Assemble and log the final structured SFTP deploy report dictionary with localized text."""
+    b_done, b_tot = int(last_stats.get("bytes") or 0), int(last_stats.get("totalBytes") or 0)
+    mode_str = "CANCELLED" if was_cancelled else ("PUSH" if apply else "DRY-RUN")
+    logging_store.append_log(
+        "deploy", "WARN" if was_cancelled else ("ERROR" if errors else "INFO"),
+        f"[{mode_str}] target='{preset['id']}' ({ep['host']}:{ep['port']}{remote_target}) "
+        f"+{len(adds)} ~{len(updates)} -{len(deletes)} bytes={b_done}/{b_tot} elapsed={elapsed}s errors={len(errors)}",
+    )
+    rep = {
+        "mode": mode_str, "kind": "deploy", "cancelled": was_cancelled,
+        "preset_id": preset["id"], "preset_name": preset.get("name") or preset["id"],
+        "endpoint": ep_key, "host": ep["host"], "port": ep["port"],
+        "source_dir": str(src_dir), "remote_target": remote_target, "subfolder": sub,
+        "rclone_verb": rclone_verb, "delete_mode": del_mode, "excludes": excludes, "elapsed": elapsed,
+        "summary": {
+            "adds": len(adds), "updates": len(updates), "deletes": len(deletes),
+            "checks": int(last_stats.get("checks") or 0), "bytes": b_done, "total_bytes": b_tot,
+            "speed": float(last_stats.get("speed") or 0.0), "errors": len(errors),
+        },
+        "adds": adds, "updates": updates, "deletes": deletes,
+        "warnings": warnings, "errors": errors, "log_tail": log_lines[-120:],
+    }
+    rep["report_text"] = format_deploy_report(rep, lang=lang)
+    return rep
+
+
 def run_deploy_sync(
     preset_id: str,
     apply: bool = False,
@@ -790,72 +822,22 @@ def run_deploy_sync(
 
         # Stage 2: Assemble 3-layer exclusions and guarded rclone command
         excludes = compute_effective_excludes(preset, subfolder=sub)
-        cmd, rclone_verb, del_mode = _build_rclone_sync_cmd(
-            st["path"], preset, ep, src_dir, remote_target, excludes, apply
-        )
-        fs.emit_progress(
-            progress_cb,
-            6,
-            i18n.t(l, "deploy_running", verb=rclone_verb, dry_suffix="" if apply else i18n.t(l, "deploy_dry_suffix")),
-        )
+        cmd, rclone_verb, del_mode = _build_rclone_sync_cmd(st["path"], preset, ep, src_dir, remote_target, excludes, apply)
+        fs.emit_progress(progress_cb, 6, i18n.t(l, "deploy_running", verb=rclone_verb, dry_suffix="" if apply else i18n.t(l, "deploy_dry_suffix")))
 
         # Stage 3: Execute rclone subprocess and stream structured progress
         rc_code, elapsed, last_stats, adds, updates, deletes, warnings, errors, log_lines = _stream_rclone_process(
             cmd, preset["id"], apply, progress_cb, proc_cb, l
         )
-
         was_cancelled = bool(cancel_check and cancel_check())
         if not was_cancelled and rc_code != 0:
             errors.append(f"rclone exited with code {rc_code}")
 
-        b_done = int(last_stats.get("bytes") or 0)
-        b_tot = int(last_stats.get("totalBytes") or 0)
-        checks = int(last_stats.get("checks") or 0)
-        speed = float(last_stats.get("speed") or 0.0)
-        mode_str = "CANCELLED" if was_cancelled else ("PUSH" if apply else "DRY-RUN")
-
-        logging_store.append_log(
-            "deploy",
-            "WARN" if was_cancelled else ("ERROR" if errors else "INFO"),
-            f"[{mode_str}] target='{preset['id']}' ({ep['host']}:{ep['port']}{remote_target}) "
-            f"+{len(adds)} ~{len(updates)} -{len(deletes)} bytes={b_done}/{b_tot} elapsed={elapsed}s errors={len(errors)}",
+        return _build_deploy_report_dict(
+            preset, ep_key, ep, src_dir, remote_target, sub, rclone_verb, del_mode,
+            excludes, elapsed, last_stats, adds, updates, deletes, warnings, errors,
+            log_lines, apply, was_cancelled, l,
         )
-
-        rep = {
-            "mode": mode_str,
-            "kind": "deploy",
-            "cancelled": was_cancelled,
-            "preset_id": preset["id"],
-            "preset_name": preset.get("name") or preset["id"],
-            "endpoint": ep_key,
-            "host": ep["host"],
-            "port": ep["port"],
-            "source_dir": str(src_dir),
-            "remote_target": remote_target,
-            "subfolder": sub,
-            "rclone_verb": rclone_verb,
-            "delete_mode": del_mode,
-            "excludes": excludes,
-            "elapsed": elapsed,
-            "summary": {
-                "adds": len(adds),
-                "updates": len(updates),
-                "deletes": len(deletes),
-                "checks": checks,
-                "bytes": b_done,
-                "total_bytes": b_tot,
-                "speed": speed,
-                "errors": len(errors),
-            },
-            "adds": adds,
-            "updates": updates,
-            "deletes": deletes,
-            "warnings": warnings,
-            "errors": errors,
-            "log_tail": log_lines[-120:],
-        }
-        rep["report_text"] = format_deploy_report(rep, lang=l)
-        return rep
 
 
 def format_deploy_report(rep: dict, max_items: int = 120, lang: str = "en") -> str:

@@ -97,6 +97,97 @@ async function api(url, opts = {}) {
   return data;
 }
 
+/* ---------- Shared UI Binding & Component Helpers ---------- */
+
+/** Apply `[elementId, text]` pairs to DOM `textContent` safely (skipping null elements). */
+function bindTextPairs(pairs) {
+  for (const [id, val] of pairs) {
+    const el = $(id);
+    if (el) el.textContent = val;
+  }
+}
+
+/** Apply `[elementId, html]` pairs to DOM `innerHTML` safely. */
+function bindHtmlPairs(pairs) {
+  for (const [id, val] of pairs) {
+    const el = $(id);
+    if (el) el.innerHTML = val;
+  }
+}
+
+/** Apply `[elementId, placeholder]` pairs to input `placeholder` attributes safely. */
+function bindPlaceholderPairs(pairs) {
+  for (const [id, val] of pairs) {
+    const el = $(id);
+    if (el) el.placeholder = val;
+  }
+}
+
+/** Build `<option>` HTML tags for all RomM collections with a custom empty first option. */
+function buildCollectionOptionsHtml(selectedRef, emptyLabel = null) {
+  const t = T();
+  const cols = S.state?.collections || [];
+  const opts = [`<option value="">${esc(emptyLabel ?? t.toolSelectCollectionOpt)}</option>`];
+  for (const c of cols) {
+    const tag = c.kind === "smart" ? t.smartTag : t.manualTag;
+    const sel = c.ref === selectedRef ? " selected" : "";
+    opts.push(`<option value="${esc(c.ref)}"${sel}>${esc(c.name)} (${tag} · ${c.rom_count || 0})</option>`);
+  }
+  return opts.join("");
+}
+
+/** Trigger a client-side file download from a `Blob` and revoke the temporary object URL. */
+function triggerBrowserDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+/** Render a reusable include/exclude platform checkbox grid with mode buttons and live counter. */
+function renderPlatformFilterGrid({ modeId, counterId, gridId, platCfg, defaultMode = "all_except", showAllLabel = false, onChange }) {
+  const allPlats = S.state?.platforms || [];
+  const mode = platCfg.mode === "include_only" || platCfg.mode === "all_except" ? platCfg.mode : defaultMode;
+  const sel = new Set(platCfg.selected || []);
+
+  $(modeId).querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+  const retained = allPlats.filter((p) => (mode === "all_except" ? !sel.has(p.slug) : sel.has(p.slug))).length;
+  $(counterId).textContent =
+    showAllLabel && retained === allPlats.length && allPlats.length > 0
+      ? T().cbPlatAllLabel
+      : tf("platformsCount", { n: retained });
+
+  const grid = $(gridId);
+  grid.innerHTML = allPlats
+    .map((pl) => {
+      const checked = sel.has(pl.slug);
+      return `
+        <label class="plat-item ${checked ? "checked" : ""}">
+          <span class="plat-left">
+            <input type="checkbox" data-plat-slug="${esc(pl.slug)}" ${checked ? "checked" : ""}>
+            <span class="plat-name" title="${esc(pl.name)} (${esc(pl.slug)})">${esc(pl.slug)}</span>
+          </span>
+          <span class="plat-cnt">${pl.rom_count || 0}</span>
+        </label>
+      `;
+    })
+    .join("");
+
+  grid.querySelectorAll("input[data-plat-slug]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const cur = new Set(platCfg.selected || []);
+      if (cb.checked) cur.add(cb.dataset.platSlug);
+      else cur.delete(cb.dataset.platSlug);
+      platCfg.selected = [...cur].sort();
+      onChange();
+    });
+  });
+}
+
 /* ---------- Language application ---------- */
 function applyTranslations() {
   const t = T();
@@ -105,139 +196,58 @@ function applyTranslations() {
     b.classList.toggle("active", b.dataset.lang === S.lang)
   );
 
-  $("btnRefresh").textContent = t.refreshRomm;
-  $("btnGlobalJobView").textContent = t.viewBtn;
-  $("btnGlobalJobStop").textContent = t.stopBtn;
-  $("btnStopRom").textContent = t.stopBtn;
-  $("btnStopBios").textContent = t.stopBtn;
-  $("btnStopDeploy").textContent = t.stopBtn;
-  $("lblMaintTitle").textContent = t.maintTitle;
-  $("lblMaintSubtitle").textContent = t.maintSubtitle;
-  $("btnMaintRefresh").textContent = t.maintRefreshBtn;
-  $("btnMaintCleanSafe").textContent = t.maintCleanSafeBtn;
-  $("btnMaintResetForce").textContent = t.maintResetForceBtn;
-  $("lblMaintActiveBox").textContent = t.maintActiveBox;
-  $("lblMaintLocksBox").textContent = t.maintLocksBox;
-  $("lblMaintTempBox").textContent = t.maintTempBox;
-  $("navProjection").textContent = t.tabProjection;
-  $("navDeploy").textContent = t.tabDeploy;
-  $("navMappings").textContent = t.tabMappings;
-  $("navTools").textContent = t.tabTools;
-  $("navMaintenance").textContent = t.tabMaintenance;
-  $("navHelp").textContent = t.tabHelp;
-  $("projRomBannerText").textContent = t.projTypeRomBanner;
-  $("projRomBannerHint").textContent = t.projTypeRomHint;
-  $("projBiosBannerText").textContent = t.projTypeBiosBanner;
-  $("projBiosBannerHint").textContent = t.projTypeBiosHint;
+  bindTextPairs([
+    ["btnRefresh", t.refreshRomm], ["btnGlobalJobView", t.viewBtn],
+    ["btnGlobalJobStop", t.stopBtn], ["btnStopRom", t.stopBtn], ["btnStopBios", t.stopBtn], ["btnStopDeploy", t.stopBtn],
+    ["lblMaintTitle", t.maintTitle], ["lblMaintSubtitle", t.maintSubtitle], ["btnMaintRefresh", t.maintRefreshBtn],
+    ["btnMaintCleanSafe", t.maintCleanSafeBtn], ["btnMaintResetForce", t.maintResetForceBtn],
+    ["lblMaintActiveBox", t.maintActiveBox], ["lblMaintLocksBox", t.maintLocksBox], ["lblMaintTempBox", t.maintTempBox],
+    ["navProjection", t.tabProjection], ["navDeploy", t.tabDeploy], ["navMappings", t.tabMappings],
+    ["navTools", t.tabTools], ["navMaintenance", t.tabMaintenance], ["navHelp", t.tabHelp],
+    ["projRomBannerText", t.projTypeRomBanner], ["projRomBannerHint", t.projTypeRomHint],
+    ["projBiosBannerText", t.projTypeBiosBanner], ["projBiosBannerHint", t.projTypeBiosHint],
+    // ROMs tab
+    ["lblRomPresetsTitle", t.projRomSidebarTitle], ["btnNewRomPreset", t.newBtn], ["btnSaveRom", t.saveBtn],
+    ["btnCopyRom", t.copyBtn], ["btnDryRom", t.dryBtn], ["btnApplyRom", t.applyBtn], ["btnDeleteRom", t.deleteBtn],
+    ["lblRomId", t.romId], ["lblRomName", t.romName], ["lblRomMapping", t.romMapping], ["lblRomTarget", t.romTarget],
+    ["lblMdTitle", t.mdTitle], ["lblMdSubdirInput", t.mdSubdirInput], ["lblRomPrune", t.romPrune],
+    ["lblStepATitle", t.stepATitle], ["lblStepAHint", t.stepAHint], ["btnRomModeInc", t.modeInc], ["btnRomModeExc", t.modeExc],
+    ["btnRomPlatAll", t.checkAll], ["btnRomPlatNone", t.uncheckAll], ["lblStepBTitle", t.stepBTitle], ["lblStepBHint", t.stepBHint],
+    ["btnAddBlock", t.addOrBlock], ["lblStepCTitle", t.stepCTitle], ["lblStepCHint", t.stepCHint],
+    ["lblArcPropagate", t.arcPropagate], ["lblHomonymsSummary", t.homonymsSummary],
+    ["lblStepDTitle", t.stepDTitle], ["lblStepDHint", t.stepDHint], ["btnEditProtPacks", t.editProtBtn],
+    ["btnResetMap", t.resetMapBtn], ["btnResetProt", t.resetProtBtn], ["lblRomReportTitle", t.romReportTitle], ["btnDownloadRomTsv", t.downloadTsv],
+    // BIOS tab
+    ["lblBiosPresetsTitle", t.projBiosSidebarTitle], ["btnNewBiosPreset", t.newBtn], ["btnSaveBios", t.saveBtn],
+    ["btnCopyBios", t.copyBtn], ["btnDryBios", t.dryBtn], ["btnApplyBios", t.applyBtn], ["btnDeleteBios", t.deleteBtn],
+    ["lblBiosId", t.biosId], ["lblBiosName", t.biosName], ["lblBiosMapping", t.biosMapping], ["lblBiosTarget", t.biosTarget],
+    ["lblBiosPrune", t.biosPrune], ["lblBiosStep1", t.biosStep1], ["lblBiosStep1Hint", t.biosStep1Hint],
+    ["lblBiosOnlyFw", t.biosOnlyFw], ["btnBiosModeInc", t.modeInc], ["btnBiosModeExc", t.modeExc],
+    ["btnBiosPlatAll", t.checkAll], ["btnBiosPlatNone", t.uncheckAll], ["lblBiosPreviewTitle", t.biosPreviewTitle],
+    ["lblBiosReportTitle", t.biosReportTitle], ["btnDownloadBiosTsv", t.downloadTsv],
+    // Mappings tab
+    ["lblMapRomSidebarTitle", t.mapRomSidebarTitle], ["lblMapBiosSidebarTitle", t.mapBiosSidebarTitle],
+    ["lblMapProtSidebarTitle", t.mapProtSidebarTitle], ["btnNewRomMap", t.newBtn], ["btnNewBiosMap", t.newBtn],
+    ["btnNewProtPack", t.newBtn], ["btnSaveMap", t.saveBtn], ["btnCopyMap", t.copyBtn], ["btnAddMapRow", t.addRowBtn],
+    ["btnDeleteMap", t.deleteBtn], ["lblMapFilename", t.mapFilenameLbl], ["lblProtFilename", t.protFilenameLbl],
+    ["lblMapFilter", t.mapFilter], ["lblMapComments", t.mapComments], ["thCol4", t.colAction],
+    // Diagnostics & Help tabs
+    ["lblDiagTitle", t.diagTitle], ["lblDiagSubtitle", t.diagSubtitle], ["btnRunAllAudit", t.runFullAudit],
+    ["lblLogsTitle", t.logsTitle], ["btnRefreshLogs", t.refreshLogs], ["btnClearLogs", t.clearLogs], ["btnDownloadLogs", t.downloadLogs],
+    ["lblHelpTitle", t.helpTitle], ["lblHelpSubtitle", t.helpSubtitle], ["btnHelpFmt", t.helpFmt], ["btnHelpRaw", t.helpRaw],
+  ]);
 
-  // ROMs tab
-  $("lblRomPresetsTitle").textContent = t.projRomSidebarTitle;
-  $("btnNewRomPreset").textContent = t.newBtn;
-  $("btnSaveRom").textContent = t.saveBtn;
-  $("btnCopyRom").textContent = t.copyBtn;
-  $("btnDryRom").textContent = t.dryBtn;
-  $("btnApplyRom").textContent = t.applyBtn;
-  $("btnDeleteRom").textContent = t.deleteBtn;
-  $("lblRomId").textContent = t.romId;
-  $("lblRomName").textContent = t.romName;
-  $("lblRomMapping").textContent = t.romMapping;
-  $("lblRomTarget").textContent = t.romTarget;
-  $("lblMdTitle").textContent = t.mdTitle;
-  $("lblMdFlatTitle").innerHTML = t.mdFlatTitle;
-  $("lblMdFlatDesc").innerHTML = t.mdFlatDesc;
-  $("lblMdSubAllTitle").innerHTML = t.mdSubAllTitle;
-  $("lblMdSubAllDesc").innerHTML = t.mdSubAllDesc;
-  $("lblMdRootSubTitle").innerHTML = t.mdRootSubTitle;
-  $("lblMdRootSubDesc").innerHTML = t.mdRootSubDesc;
-  $("lblMdSubdirInput").textContent = t.mdSubdirInput;
-  $("lblMdSuffix").innerHTML = t.mdSuffix;
-  $("lblRomPrune").textContent = t.romPrune;
-  $("lblStepATitle").textContent = t.stepATitle;
-  $("lblStepAHint").textContent = t.stepAHint;
-  $("btnRomModeInc").textContent = t.modeInc;
-  $("btnRomModeExc").textContent = t.modeExc;
-  $("btnRomPlatAll").textContent = t.checkAll;
-  $("btnRomPlatNone").textContent = t.uncheckAll;
-  $("lblStepBTitle").textContent = t.stepBTitle;
-  $("lblStepBHint").textContent = t.stepBHint;
-  $("btnAddBlock").textContent = t.addOrBlock;
-  $("lblStepCTitle").textContent = t.stepCTitle;
-  $("lblStepCHint").textContent = t.stepCHint;
-  $("lblArcPropagate").textContent = t.arcPropagate;
-  $("lblHomonymsSummary").textContent = t.homonymsSummary;
-  $("lblStepDTitle").textContent = t.stepDTitle;
-  $("lblStepDHint").textContent = t.stepDHint;
-  $("btnEditProtPacks").textContent = t.editProtBtn;
-  $("btnResetMap").textContent = t.resetMapBtn;
-  $("btnResetProt").textContent = t.resetProtBtn;
-  $("lblRomReportTitle").textContent = t.romReportTitle;
-  $("btnDownloadRomTsv").textContent = t.downloadTsv;
+  bindHtmlPairs([
+    ["lblMdFlatTitle", t.mdFlatTitle], ["lblMdFlatDesc", t.mdFlatDesc],
+    ["lblMdSubAllTitle", t.mdSubAllTitle], ["lblMdSubAllDesc", t.mdSubAllDesc],
+    ["lblMdRootSubTitle", t.mdRootSubTitle], ["lblMdRootSubDesc", t.mdRootSubDesc],
+    ["lblMdSuffix", t.mdSuffix], ["lblBiosApiHint", t.biosApiHint],
+  ]);
+  bindPlaceholderPairs([["mapSearch", t.mapFilterPh]]);
 
-  // BIOS tab
-  $("lblBiosPresetsTitle").textContent = t.projBiosSidebarTitle;
-  $("btnNewBiosPreset").textContent = t.newBtn;
-  $("btnSaveBios").textContent = t.saveBtn;
-  $("btnCopyBios").textContent = t.copyBtn;
-  $("btnDryBios").textContent = t.dryBtn;
-  $("btnApplyBios").textContent = t.applyBtn;
-  $("btnDeleteBios").textContent = t.deleteBtn;
-  $("lblBiosId").textContent = t.biosId;
-  $("lblBiosName").textContent = t.biosName;
-  $("lblBiosMapping").textContent = t.biosMapping;
-  $("lblBiosTarget").textContent = t.biosTarget;
-  $("lblBiosPrune").textContent = t.biosPrune;
-  $("lblBiosApiHint").innerHTML = t.biosApiHint;
-  $("lblBiosStep1").textContent = t.biosStep1;
-  $("lblBiosStep1Hint").textContent = t.biosStep1Hint;
-  $("lblBiosOnlyFw").textContent = t.biosOnlyFw;
-  $("btnBiosModeInc").textContent = t.modeInc;
-  $("btnBiosModeExc").textContent = t.modeExc;
-  $("btnBiosPlatAll").textContent = t.checkAll;
-  $("btnBiosPlatNone").textContent = t.uncheckAll;
-  $("lblBiosPreviewTitle").textContent = t.biosPreviewTitle;
-  $("lblBiosReportTitle").textContent = t.biosReportTitle;
-  $("btnDownloadBiosTsv").textContent = t.downloadTsv;
-
-  // Mappings tab
-  $("lblMapRomSidebarTitle").textContent = t.mapRomSidebarTitle;
-  $("lblMapBiosSidebarTitle").textContent = t.mapBiosSidebarTitle;
-  $("lblMapProtSidebarTitle").textContent = t.mapProtSidebarTitle;
-  $("btnNewRomMap").textContent = t.newBtn;
-  $("btnNewBiosMap").textContent = t.newBtn;
-  $("btnNewProtPack").textContent = t.newBtn;
-  $("btnSaveMap").textContent = t.saveBtn;
-  $("btnCopyMap").textContent = t.copyBtn;
-  $("btnAddMapRow").textContent = t.addRowBtn;
-  $("btnResetProt").textContent = t.resetProtBtn;
-  $("btnDeleteMap").textContent = t.deleteBtn;
-  $("lblMapFilename").textContent = t.mapFilenameLbl;
-  $("lblProtFilename").textContent = t.protFilenameLbl;
-  $("lblMapFilter").textContent = t.mapFilter;
-  $("mapSearch").placeholder = t.mapFilterPh;
-  $("lblMapComments").textContent = t.mapComments;
-  $("thCol4").textContent = t.colAction;
-
-  // Diagnostics & Logs tab
-  $("lblDiagTitle").textContent = t.diagTitle;
-  $("lblDiagSubtitle").textContent = t.diagSubtitle;
-  $("btnRunAllAudit").textContent = t.runFullAudit;
-  $("lblLogsTitle").textContent = t.logsTitle;
-  $("btnRefreshLogs").textContent = t.refreshLogs;
-  $("btnClearLogs").textContent = t.clearLogs;
-  $("btnDownloadLogs").textContent = t.downloadLogs;
   const sel = $("logTailSelect");
-  sel.options[0].textContent = t.lines100;
-  sel.options[1].textContent = t.lines250;
-  sel.options[2].textContent = t.lines500;
-  sel.options[3].textContent = t.linesAll;
+  [t.lines100, t.lines250, t.lines500, t.linesAll].forEach((lbl, idx) => { sel.options[idx].textContent = lbl; });
 
-  // Help tab
-  $("lblHelpTitle").textContent = t.helpTitle;
-  $("lblHelpSubtitle").textContent = t.helpSubtitle;
-  $("btnHelpFmt").textContent = t.helpFmt;
-  $("btnHelpRaw").textContent = t.helpRaw;
-
-  // Tools tab
   if (typeof applyToolsTranslations === "function") applyToolsTranslations();
   if (typeof applyCurationTranslations === "function") applyCurationTranslations();
 }

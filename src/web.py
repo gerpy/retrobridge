@@ -19,7 +19,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from core import catalog, config, fs, help_docs, i18n, jobs, logging_store, mappings, presets, romm_client
+from core import catalog, config, fs, help_docs, i18n, jobs, logging_store, mappings, presets, reports, romm_client
 from scripts import collections_tools, curation_audits, deploy_sftp, health_audit, project_bios, project_roms
 
 HOST = os.environ.get("WEB_HOST", "0.0.0.0")
@@ -107,8 +107,8 @@ class Handler(BaseHTTPRequestHandler):
         ctype = STATIC_MIME.get(target.suffix.lower(), "application/octet-stream")
         self._send_bytes(200, target.read_bytes(), ctype, cache=cache)
 
-    def _build_state_payload(self, lang: str) -> dict:
-        """Assemble the global dashboard state across RomM, presets, mappings, and deploy targets."""
+    def _fetch_romm_snapshot(self) -> tuple[bool, str | None, list[dict], list[dict], dict[str, list[dict]], int, list[str]]:
+        """Query RomM for platforms, collections, and firmwares, degrading gracefully if unreachable."""
         romm_ok, romm_err = True, None
         platforms, collections, firmwares, warnings = [], [], [], []
         try:
@@ -127,13 +127,14 @@ class Handler(BaseHTTPRequestHandler):
             ps = fw.get("platform_slug") or ""
             if ps:
                 fw_by_plat.setdefault(ps, []).append({
-                    "id": fw.get("id"),
-                    "file_name": fw.get("file_name"),
-                    "file_size_bytes": fw.get("file_size_bytes"),
-                    "md5_hash": fw.get("md5_hash"),
+                    "id": fw.get("id"), "file_name": fw.get("file_name"),
+                    "file_size_bytes": fw.get("file_size_bytes"), "md5_hash": fw.get("md5_hash"),
                 })
+        return romm_ok, romm_err, platforms, collections, fw_by_plat, len(firmwares), warnings
 
-        enriched_presets = []
+    def _enrich_presets_for_state(self) -> list[dict]:
+        """Load all presets and attach runtime metadata (inventory existence, passwords, subfolders)."""
+        enriched = []
         for p in presets.list_presets():
             item = dict(p)
             if not p.get("error"):
@@ -155,41 +156,35 @@ class Handler(BaseHTTPRequestHandler):
                         item["resolved_source_dir"] = str(src_dir)
                     except Exception:
                         item["resolved_source_dir"] = ""
-            enriched_presets.append(item)
+            enriched.append(item)
+        return enriched
 
+    def _build_state_payload(self, lang: str) -> dict:
+        """Assemble the global dashboard state across RomM, presets, mappings, and deploy targets."""
+        romm_ok, romm_err, platforms, collections, fw_by_plat, fw_total, warnings = self._fetch_romm_snapshot()
         mappings_writable, mappings_write_msg = fs.is_dir_writable(config.MAPPINGS_DIR)
         return {
             "version": config.APP_VERSION,
-            "romm_ok": romm_ok,
-            "romm_error": romm_err,
-            "warnings": warnings,
+            "romm_ok": romm_ok, "romm_error": romm_err, "warnings": warnings,
             "platforms": [
                 {
-                    "id": p.get("id"),
-                    "slug": p.get("slug") or p.get("fs_slug"),
-                    "name": p.get("name"),
+                    "id": p.get("id"), "slug": p.get("slug") or p.get("fs_slug"), "name": p.get("name"),
                     "rom_count": p.get("rom_count", p.get("roms_count", 0)),
                     "firmware_count": len(fw_by_plat.get(p.get("slug") or p.get("fs_slug") or "", [])),
                     "is_arcade": (p.get("slug") or p.get("fs_slug")) in config.ARCADE_PLATFORMS_SET,
                 }
                 for p in platforms
             ],
-            "collections": collections,
-            "firmwares_by_platform": fw_by_plat,
-            "firmware_total": len(firmwares),
-            "arcade_platforms": list(config.ARCADE_PLATFORMS),
-            "arcade_sources": catalog.discover_arcade_sources(),
+            "collections": collections, "firmwares_by_platform": fw_by_plat, "firmware_total": fw_total,
+            "arcade_platforms": list(config.ARCADE_PLATFORMS), "arcade_sources": catalog.discover_arcade_sources(),
             "paths": {
-                "roms_master": str(config.MASTER_DIR),
-                "roms_projections": str(config.PROJECTIONS_DIR),
-                "bios_master": str(config.BIOS_MASTER_DIR),
-                "bios_projections": str(config.BIOS_PROJECTIONS_DIR),
+                "roms_master": str(config.MASTER_DIR), "roms_projections": str(config.PROJECTIONS_DIR),
+                "bios_master": str(config.BIOS_MASTER_DIR), "bios_projections": str(config.BIOS_PROJECTIONS_DIR),
             },
             "mappings": mappings.list_mappings(),
-            "mappings_writable": mappings_writable,
-            "mappings_write_msg": mappings_write_msg,
+            "mappings_writable": mappings_writable, "mappings_write_msg": mappings_write_msg,
             "protected_dirs": mappings.read_protected_dirs(),
-            "presets": enriched_presets,
+            "presets": self._enrich_presets_for_state(),
             "rclone": deploy_sftp.get_rclone_status(),
             "deploy_exclude_templates": deploy_sftp.load_exclude_templates(),
             "tools_config": collections_tools.load_tools_config(),
@@ -197,99 +192,98 @@ class Handler(BaseHTTPRequestHandler):
             "active_job": jobs.get_running_job(),
         }
 
+    def _serve_public_icon(self, path: str) -> bool:
+        """Serve browser/mobile icons without Basic Auth; return True if handled."""
+        icon_map = {
+            "/favicon.svg": "favicon.svg",
+            "/favicon.ico": "favicon.ico",
+            "/apple-touch-icon.png": "apple-touch-icon.png",
+            "/apple-touch-icon-precomposed.png": "apple-touch-icon.png",
+        }
+        fname = icon_map.get(path)
+        if not fname:
+            return False
+        self._serve_static_file(APP_DIR, fname, cache="public, max-age=86400")
+        return True
+
+    def _get_preset_inventory(self, path: str, qs: dict) -> None:
+        """Stream a generated ROM or BIOS `<Target>.tsv` inventory download."""
+        preset_id = urllib.parse.unquote(path.strip("/").split("/")[2])
+        req_kind = (qs.get("kind", ["rom"])[0] or "rom").strip().lower()
+        if req_kind not in ("rom", "bios"):
+            self._send_json(400, {"error": f"Invalid preset kind: {req_kind!r}"})
+            return
+        preset = presets.load_preset(preset_id, kind=req_kind)
+        tsv_path = (
+            project_bios.bios_inventory_tsv_path(config.resolve_bios_target_dir(preset["target_subdir"]))
+            if req_kind == "bios"
+            else project_roms.rom_inventory_tsv_path(config.resolve_rom_target_dir(preset["target_subdir"]))
+        )
+        if not tsv_path.is_file():
+            self._send_json(404, {"error": f"Inventory file not generated yet: {tsv_path.name}"})
+            return
+        self._send_bytes(
+            200, tsv_path.read_bytes(), "text/tab-separated-values; charset=utf-8",
+            extra_headers={"Content-Disposition": f'attachment; filename="{tsv_path.name}"'},
+        )
+
+    def _get_api_route(self, path: str, qs: dict, lang: str) -> bool:
+        """Dispatch authenticated GET `/api/*` endpoints; return True if handled."""
+        if path == "/api/i18n":
+            self._send_json(200, i18n.get_ui_catalog())
+        elif path == "/api/state":
+            self._send_json(200, self._build_state_payload(lang))
+        elif path == "/api/arcade/homonyms":
+            raw_sources = qs.get("sources", [""])[0]
+            src_list = [s for s in raw_sources.split(",") if s.strip()] if raw_sources else None
+            self._send_json(200, {"homonyms": catalog.find_arcade_homonyms(src_list)})
+        elif path == "/api/maintenance/audit":
+            check_id = (qs.get("check", [""])[0] or "").strip() or None
+            self._send_json(200, health_audit.run_health_audit(check_id=check_id, lang=lang))
+        elif path == "/api/maintenance/logs":
+            tail = int(qs.get("tail", ["250"])[0] or "250")
+            self._send_json(200, logging_store.read_logs(tail=tail))
+        elif path == "/api/maintenance/logs/download":
+            fname, content = logging_store.build_log_download()
+            self._send_bytes(200, content, "text/plain; charset=utf-8", extra_headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+        elif path.startswith("/api/presets/") and path.endswith("/inventory"):
+            self._get_preset_inventory(path, qs)
+        elif path == "/api/jobs":
+            self._send_json(200, jobs.list_jobs(include_result=False))
+        elif path.startswith("/api/jobs/"):
+            job_id = urllib.parse.unquote(path.split("/", 3)[3])
+            snap = jobs.get_job(job_id)
+            if snap is None:
+                self._send_json(404, {"error": f"Unknown job: {job_id}"})
+            else:
+                self._send_json(200, snap)
+        elif path == "/api/maintenance/status":
+            self._send_json(200, health_audit.get_status())
+        elif path == "/api/help":
+            self._send_json(200, help_docs.load_help_markdown(lang))
+        else:
+            return False
+        return True
+
     def do_GET(self):
-        """Route GET requests for icons, static assets, UI, state, jobs, downloads, and help."""
+        """Route GET requests across public icons, static assets, dashboard HTML, and `/api/*`."""
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-
-        # Serve browser/mobile icons without Basic Auth
-        if path == "/favicon.svg":
-            self._serve_static_file(APP_DIR, "favicon.svg", cache="public, max-age=86400")
+        if self._serve_public_icon(path):
             return
-        if path == "/favicon.ico":
-            self._serve_static_file(APP_DIR, "favicon.ico", cache="public, max-age=86400")
-            return
-        if path in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
-            self._serve_static_file(APP_DIR, "apple-touch-icon.png", cache="public, max-age=86400")
-            return
-
         if not self._check_auth():
             return
-
         if path.startswith("/static/"):
             self._serve_static_file(STATIC_DIR, path[len("/static/"):], cache="no-cache")
             return
 
         qs = urllib.parse.parse_qs(parsed.query)
         lang = i18n.norm_lang(qs.get("lang", ["en"])[0])
-
         try:
             if path in ("/", "/index.html"):
                 self._send_bytes(200, UI_FILE.read_bytes(), "text/html; charset=utf-8")
-                return
-            if path == "/api/i18n":
-                self._send_json(200, i18n.get_ui_catalog())
-                return
-            if path == "/api/state":
-                self._send_json(200, self._build_state_payload(lang))
-                return
-            if path == "/api/arcade/homonyms":
-                raw_sources = qs.get("sources", [""])[0]
-                src_list = [s for s in raw_sources.split(",") if s.strip()] if raw_sources else None
-                self._send_json(200, {"homonyms": catalog.find_arcade_homonyms(src_list)})
-                return
-            if path == "/api/maintenance/audit":
-                check_id = (qs.get("check", [""])[0] or "").strip() or None
-                self._send_json(200, health_audit.run_health_audit(check_id=check_id, lang=lang))
-                return
-            if path == "/api/maintenance/logs":
-                tail = int(qs.get("tail", ["250"])[0] or "250")
-                self._send_json(200, logging_store.read_logs(tail=tail))
-                return
-            if path == "/api/maintenance/logs/download":
-                fname, content = logging_store.build_log_download()
-                self._send_bytes(200, content, "text/plain; charset=utf-8", extra_headers={"Content-Disposition": f'attachment; filename="{fname}"'})
-                return
-            if path.startswith("/api/presets/") and path.endswith("/inventory"):
-                preset_id = urllib.parse.unquote(path.strip("/").split("/")[2])
-                req_kind = (qs.get("kind", ["rom"])[0] or "rom").strip().lower()
-                if req_kind not in ("rom", "bios"):
-                    self._send_json(400, {"error": f"Invalid preset kind: {req_kind!r}"})
-                    return
-                preset = presets.load_preset(preset_id, kind=req_kind)
-                tsv_path = (
-                    project_bios.bios_inventory_tsv_path(config.resolve_bios_target_dir(preset["target_subdir"]))
-                    if req_kind == "bios"
-                    else project_roms.rom_inventory_tsv_path(config.resolve_rom_target_dir(preset["target_subdir"]))
-                )
-                if not tsv_path.is_file():
-                    self._send_json(404, {"error": f"Inventory file not generated yet: {tsv_path.name}"})
-                    return
-                self._send_bytes(
-                    200,
-                    tsv_path.read_bytes(),
-                    "text/tab-separated-values; charset=utf-8",
-                    extra_headers={"Content-Disposition": f'attachment; filename="{tsv_path.name}"'},
-                )
-                return
-            if path == "/api/jobs":
-                self._send_json(200, jobs.list_jobs(include_result=False))
-                return
-            if path.startswith("/api/jobs/"):
-                job_id = urllib.parse.unquote(path.split("/", 3)[3])
-                snap = jobs.get_job(job_id)
-                if snap is None:
-                    self._send_json(404, {"error": f"Unknown job: {job_id}"})
-                    return
-                self._send_json(200, snap)
-                return
-            if path == "/api/maintenance/status":
-                self._send_json(200, health_audit.get_status())
-                return
-            if path == "/api/help":
-                self._send_json(200, help_docs.load_help_markdown(lang))
-                return
-            self._send_json(404, {"error": f"Unknown route: {path}"})
+            elif not self._get_api_route(path, qs, lang):
+                self._send_json(404, {"error": f"Unknown route: {path}"})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:
@@ -335,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
                     if preset["kind"] == "bios"
                     else project_roms.project_rom_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
                 )
-                rep["report_text"] = project_roms.format_report_text(rep, max_items=250, lang=lang)
+                rep["report_text"] = reports.format_projection_report(rep, max_items=250, lang=lang)
                 return rep
 
             if qs.get("async", ["0"])[0] == "1":

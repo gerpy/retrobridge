@@ -169,7 +169,7 @@ retrobridge/
 │   ├── static/                        # View: app.css + modular js/tab_*.js files
 │   ├── core/                          # Transversal infrastructure & stores:
 │   │                                  #   config, fs (hardlink probe), catalog, mappings,
-│   │                                  #   presets, i18n, jobs, logging_store, romm_client, help_docs
+│   │                                  #   presets, reports, i18n, jobs, logging_store, romm_client, help_docs
 │   ├── scripts/                       # Actionable business scripts (symlinked at /scripts):
 │   │                                  #   project.py, project_roms.py, project_bios.py, deploy_sftp.py,
 │   │                                  #   collections_tools.py, curation_audits.py, health_audit.py

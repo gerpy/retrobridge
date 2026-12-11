@@ -9,7 +9,7 @@ const CB_MAX_DEPTH = 4;
 
 /**
  * Convert arbitrary text into a lowercase ASCII hyphen-separated filename token
- * matching backend tabs/tools.py::slugify_filename_part.
+ * matching backend core/catalog.py::slugify_filename_part.
  */
 function toolSlugify(text) {
   const ascii = String(text || "")
@@ -128,108 +128,55 @@ async function ensureDirWritePermission(handle) {
 /* ---------- Translations ---------- */
 function applyToolsTranslations() {
   const t = T();
-  // Sidebar
-  $("lblToolsSidebarTitle").textContent = t.toolsSidebarTitle;
-  $("lblToolItemRomLists").textContent = t.toolRomListsItem;
-  $("lblToolItemRomListsSub").textContent = t.toolRomListsItemSub;
-  $("lblToolItemColBuilder").textContent = t.toolColBuilderItem;
-  $("lblToolItemColBuilderSub").textContent = t.toolColBuilderItemSub;
-  $("lblToolItemColImporter").textContent = t.toolColImporterItem;
-  $("lblToolItemColImporterSub").textContent = t.toolColImporterItemSub;
+  bindTextPairs([
+    ["lblToolsSidebarTitle", t.toolsSidebarTitle],
+    ["lblToolItemRomLists", t.toolRomListsItem], ["lblToolItemRomListsSub", t.toolRomListsItemSub],
+    ["lblToolItemColBuilder", t.toolColBuilderItem], ["lblToolItemColBuilderSub", t.toolColBuilderItemSub],
+    ["lblToolItemColImporter", t.toolColImporterItem], ["lblToolItemColImporterSub", t.toolColImporterItemSub],
+    // Tool 1: ROM Lists Export
+    ["lblToolRomListsTitle", t.toolRomListsTitle], ["lblToolRomListsBanner", t.toolRomListsBanner],
+    ["lblToolRomListsHint", t.toolRomListsHint], ["lblToolStep1Hint", t.toolStep1Hint], ["lblToolStep2Hint", t.toolStep2Hint],
+    ["btnToolSave", t.saveBtn], ["btnToolResetNames", t.toolResetNamesBtn], ["btnToolDownloadAll", t.toolDownloadAllBtn],
+    ["lblToolDirPrefix", t.toolDirPrefix], ["btnToolPickDir", t.toolPickDirBtn], ["btnToolClearDir", t.toolClearDirBtn],
+    ["lblToolFormatPrefix", t.toolFormatPrefix], ["btnToolFmtTxt", t.toolFmtTxtBtn], ["btnToolFmtTsv", t.toolFmtTsvBtn],
+    ["lblToolAllDefaultNames", t.toolAllDefaultNames], ["lblToolEditorialMerge", t.toolEditorialMerge],
+    ["lblToolEditorialHint", t.toolEditorialHint], ["lblToolWesternNames", t.toolWesternNames],
+    ["lblToolStepPlats", t.stepATitle], ["btnToolModeInc", t.modeInc], ["btnToolModeExc", t.modeExc],
+    ["btnToolPlatAll", t.checkAll], ["btnToolPlatNone", t.uncheckAll], ["lblToolStepExports", t.toolStepExports],
+    ["lblToolExp1Title", t.toolExp1Title], ["lblToolExp1Desc", t.toolExp1Desc],
+    ["lblToolExp2Title", t.toolExp2Title], ["lblToolExp2Desc", t.toolExp2Desc], ["lblToolColFilter", t.toolColFilterLbl],
+    ["lblToolExp3Title", t.toolExp3Title], ["lblToolExp3Desc", t.toolExp3Desc],
+    ["lblToolDiffColA", t.toolDiffColALbl], ["lblToolDiffColB", t.toolDiffColBLbl],
+    ["lblToolSetAMinusB", t.toolSetAMinusBLbl], ["lblToolSetBMinusA", t.toolSetBMinusALbl],
+    ["lblToolSetAAndB", t.toolSetAAndBLbl], ["lblToolSetAOrB", t.toolSetAOrBLbl], ["lblToolReportTitle", t.toolReportTitle],
+    // Tool 2: RomM Collection Builder
+    ["lblCbTitle", t.cbTitle], ["lblCbBanner", t.cbBanner], ["lblCbHint", t.cbHint],
+    ["lblCbStepExprHint", t.cbStepExprHint], ["lblCbStepScopeHint", t.cbStepScopeHint],
+    ["btnCbSave", t.saveBtn], ["btnCbPreview", t.cbPreviewBtn], ["btnCbCreate", t.cbCreateBtn],
+    ["lblCbName", t.cbNameLbl], ["lblCbDesc", t.cbDescLbl], ["lblCbPublic", t.cbPublicLbl],
+    ["lblCbStepExpr", t.cbStepExpr], ["lblCbQuickTemplates", t.cbQuickTemplates], ["lblCbStepScope", t.cbStepScope],
+    ["lblCbArcadeMode", t.cbArcadeModeLbl], ["lblCbPlatSummary", t.cbPlatSummary],
+    ["btnCbModeInc", t.modeInc], ["btnCbModeExc", t.modeExc], ["btnCbPlatAll", t.checkAll], ["btnCbPlatNone", t.uncheckAll],
+    ["lblCbPreviewTitle", t.cbPreviewTitle], ["btnCbDownloadPreviewTxt", t.cbDownloadPreviewTxt],
+    // Tool 3: Import List -> Collection
+    ["lblImpTitle", t.impTitle], ["lblImpBanner", t.impBanner], ["lblImpHint", t.impHint],
+    ["lblImpStepMatchHint", t.impStepMatchHint], ["btnImpSave", t.saveBtn], ["btnImpPreview", t.cbPreviewBtn],
+    ["btnImpCreate", t.cbCreateBtn], ["lblImpName", t.cbNameLbl], ["lblImpDesc", t.cbDescLbl],
+    ["lblImpPublic", t.cbPublicLbl], ["lblImpStepList", t.impStepList], ["btnImpLoadFile", t.impLoadFileBtn],
+    ["btnImpClearList", t.toolClearDirBtn], ["lblImpFormatHint", t.impFormatHint], ["lblImpStepMatch", t.impStepMatch],
+    ["lblImpHomonymMode", t.impHomonymModeLbl], ["lblImpPreviewTitle", t.impPreviewTitle],
+  ]);
 
-  // Tool 1: ROM Lists Export
-  $("lblToolRomListsTitle").textContent = t.toolRomListsTitle;
-  $("lblToolRomListsBanner").textContent = t.toolRomListsBanner;
-  $("lblToolRomListsHint").textContent = t.toolRomListsHint;
-  $("lblToolStep1Hint").textContent = t.toolStep1Hint;
-  $("lblToolStep2Hint").textContent = t.toolStep2Hint;
-  $("btnToolSave").textContent = t.saveBtn;
-  $("btnToolResetNames").textContent = t.toolResetNamesBtn;
-  $("btnToolDownloadAll").textContent = t.toolDownloadAllBtn;
-  $("lblToolDirPrefix").textContent = t.toolDirPrefix;
-  $("btnToolPickDir").textContent = t.toolPickDirBtn;
-  $("btnToolClearDir").textContent = t.toolClearDirBtn;
-  $("lblToolFormatPrefix").textContent = t.toolFormatPrefix;
-  $("btnToolFmtTxt").textContent = t.toolFmtTxtBtn;
-  $("btnToolFmtTsv").textContent = t.toolFmtTsvBtn;
-  $("lblToolAllDefaultNames").textContent = t.toolAllDefaultNames;
-  $("lblToolEditorialMerge").textContent = t.toolEditorialMerge;
-  $("lblToolEditorialHint").textContent = t.toolEditorialHint;
-  $("lblToolWesternNames").textContent = t.toolWesternNames;
-  $("lblToolStepPlats").textContent = t.stepATitle;
-  $("btnToolModeInc").textContent = t.modeInc;
-  $("btnToolModeExc").textContent = t.modeExc;
-  $("btnToolPlatAll").textContent = t.checkAll;
-  $("btnToolPlatNone").textContent = t.uncheckAll;
-  $("lblToolStepExports").textContent = t.toolStepExports;
-  $("lblToolExp1Title").textContent = t.toolExp1Title;
-  $("lblToolExp1Desc").textContent = t.toolExp1Desc;
-  $("lblToolExp2Title").textContent = t.toolExp2Title;
-  $("lblToolExp2Desc").textContent = t.toolExp2Desc;
-  $("lblToolColFilter").textContent = t.toolColFilterLbl;
-  $("lblToolExp3Title").textContent = t.toolExp3Title;
-  $("lblToolExp3Desc").textContent = t.toolExp3Desc;
-  $("lblToolDiffColA").textContent = t.toolDiffColALbl;
-  $("lblToolDiffColB").textContent = t.toolDiffColBLbl;
-  $("lblToolSetAMinusB").textContent = t.toolSetAMinusBLbl;
-  $("lblToolSetBMinusA").textContent = t.toolSetBMinusALbl;
-  $("lblToolSetAAndB").textContent = t.toolSetAAndBLbl;
-  $("lblToolSetAOrB").textContent = t.toolSetAOrBLbl;
-  $("lblToolReportTitle").textContent = t.toolReportTitle;
+  bindPlaceholderPairs([
+    ["cbTargetName", t.cbNamePlaceholder], ["cbTargetDesc", t.cbDescPlaceholder],
+    ["impTargetName", t.impNamePlaceholder], ["impTargetDesc", t.impDescPlaceholder],
+  ]);
 
-  // Tool 2: RomM Collection Builder
-  $("lblCbTitle").textContent = t.cbTitle;
-  $("lblCbBanner").textContent = t.cbBanner;
-  $("lblCbHint").textContent = t.cbHint;
-  $("lblCbStepExprHint").textContent = t.cbStepExprHint;
-  $("lblCbStepScopeHint").textContent = t.cbStepScopeHint;
-  $("btnCbSave").textContent = t.saveBtn;
-  $("btnCbPreview").textContent = t.cbPreviewBtn;
-  $("btnCbCreate").textContent = t.cbCreateBtn;
-  $("lblCbName").textContent = t.cbNameLbl;
-  $("cbTargetName").placeholder = t.cbNamePlaceholder;
-  $("lblCbDesc").textContent = t.cbDescLbl;
-  $("cbTargetDesc").placeholder = t.cbDescPlaceholder;
-  $("lblCbPublic").textContent = t.cbPublicLbl;
-  $("lblCbStepExpr").textContent = t.cbStepExpr;
-  $("lblCbQuickTemplates").textContent = t.cbQuickTemplates;
-  $("lblCbStepScope").textContent = t.cbStepScope;
-  $("lblCbArcadeMode").textContent = t.cbArcadeModeLbl;
   const arcSel = $("cbArcadeMode");
-  arcSel.options[0].textContent = t.cbArcOptCanonical;
-  arcSel.options[1].textContent = t.cbArcOptAll;
-  arcSel.options[2].textContent = t.cbArcOptStrict;
-  $("lblCbPlatSummary").textContent = t.cbPlatSummary;
-  $("btnCbModeInc").textContent = t.modeInc;
-  $("btnCbModeExc").textContent = t.modeExc;
-  $("btnCbPlatAll").textContent = t.checkAll;
-  $("btnCbPlatNone").textContent = t.uncheckAll;
-  $("lblCbPreviewTitle").textContent = t.cbPreviewTitle;
-  $("btnCbDownloadPreviewTxt").textContent = t.cbDownloadPreviewTxt;
-
-  // Tool 3: Import List -> Collection
-  $("lblImpTitle").textContent = t.impTitle;
-  $("lblImpBanner").textContent = t.impBanner;
-  $("lblImpHint").textContent = t.impHint;
-  $("lblImpStepMatchHint").textContent = t.impStepMatchHint;
-  $("btnImpSave").textContent = t.saveBtn;
-  $("btnImpPreview").textContent = t.cbPreviewBtn;
-  $("btnImpCreate").textContent = t.cbCreateBtn;
-  $("lblImpName").textContent = t.cbNameLbl;
-  $("impTargetName").placeholder = t.impNamePlaceholder;
-  $("lblImpDesc").textContent = t.cbDescLbl;
-  $("impTargetDesc").placeholder = t.impDescPlaceholder;
-  $("lblImpPublic").textContent = t.cbPublicLbl;
-  $("lblImpStepList").textContent = t.impStepList;
-  $("btnImpLoadFile").textContent = t.impLoadFileBtn;
-  $("btnImpClearList").textContent = t.toolClearDirBtn;
-  $("lblImpFormatHint").textContent = t.impFormatHint;
-  $("lblImpStepMatch").textContent = t.impStepMatch;
-  $("lblImpHomonymMode").textContent = t.impHomonymModeLbl;
+  [t.cbArcOptCanonical, t.cbArcOptAll, t.cbArcOptStrict].forEach((lbl, idx) => { arcSel.options[idx].textContent = lbl; });
   const impSel = $("impHomonymMode");
-  impSel.options[0].textContent = t.impOptExact;
-  impSel.options[1].textContent = t.impOptAllArcade;
-  $("lblImpPreviewTitle").textContent = t.impPreviewTitle;
+  [t.impOptExact, t.impOptAllArcade].forEach((lbl, idx) => { impSel.options[idx].textContent = lbl; });
+
   if (!$("toolReportPre").dataset.hasOutput) $("toolReportPre").textContent = t.toolReadyHint;
   if (!$("cbReportPre").dataset.hasOutput) $("cbReportPre").textContent = t.cbReadyHint;
   if (!$("impReportPre").dataset.hasOutput) $("impReportPre").textContent = t.impReadyHint;
@@ -346,55 +293,11 @@ function renderToolsDirBar() {
 function renderToolsPlatforms() {
   const rl = S.toolsConfig?.rom_lists;
   if (!rl) return;
-  const allPlats = S.state?.platforms || [];
-  const mode = rl.platforms.mode === "all_except" ? "all_except" : "include_only";
-  const sel = new Set(rl.platforms.selected || []);
-
-  $("toolPlatMode").querySelectorAll("button").forEach((b) =>
-    b.classList.toggle("active", b.dataset.mode === mode)
-  );
-
-  const retained = allPlats.filter((p) => (mode === "all_except" ? !sel.has(p.slug) : sel.has(p.slug))).length;
-  $("toolPlatCounter").textContent = tf("platformsCount", { n: retained });
-
-  $("toolPlatGrid").innerHTML = allPlats
-    .map((pl) => {
-      const checked = sel.has(pl.slug);
-      return `
-        <label class="plat-item ${checked ? "checked" : ""}">
-          <span class="plat-left">
-            <input type="checkbox" data-tool-plat="${esc(pl.slug)}" ${checked ? "checked" : ""}>
-            <span class="plat-name" title="${esc(pl.name)} (${esc(pl.slug)})">${esc(pl.slug)}</span>
-          </span>
-          <span class="plat-cnt">${pl.rom_count || 0}</span>
-        </label>
-      `;
-    })
-    .join("");
-
-  $("toolPlatGrid").querySelectorAll("input[data-tool-plat]").forEach((cb) => {
-    cb.addEventListener("change", () => {
-      const slug = cb.dataset.toolPlat;
-      const cur = new Set(S.toolsConfig.rom_lists.platforms.selected || []);
-      if (cb.checked) cur.add(slug);
-      else cur.delete(slug);
-      S.toolsConfig.rom_lists.platforms.selected = [...cur].sort();
-      renderToolsPlatforms();
-    });
+  renderPlatformFilterGrid({
+    modeId: "toolPlatMode", counterId: "toolPlatCounter", gridId: "toolPlatGrid",
+    platCfg: rl.platforms, defaultMode: "include_only", showAllLabel: false,
+    onChange: renderToolsPlatforms,
   });
-}
-
-/** Build `<option>` HTML tags for every RomM collection, preserving the selected reference. */
-function buildCollectionOptionsHtml(selectedRef) {
-  const t = T();
-  const cols = S.state?.collections || [];
-  const opts = [`<option value="">${esc(t.toolSelectCollectionOpt)}</option>`];
-  for (const c of cols) {
-    const tag = c.kind === "smart" ? t.smartTag : t.manualTag;
-    const sel = c.ref === selectedRef ? " selected" : "";
-    opts.push(`<option value="${esc(c.ref)}"${sel}>${esc(c.name)} (${tag} · ${c.rom_count || 0})</option>`);
-  }
-  return opts.join("");
 }
 
 /** Populate the single-collection and A/B set-operation dropdowns for Tool 1. */
@@ -442,44 +345,10 @@ function defaultCbExpr() {
 function renderCbPlatforms() {
   const cb = S.toolsConfig?.collection_builder;
   if (!cb) return;
-  const allPlats = S.state?.platforms || [];
-  const mode = cb.platforms.mode === "include_only" ? "include_only" : "all_except";
-  const sel = new Set(cb.platforms.selected || []);
-
-  $("cbPlatMode").querySelectorAll("button").forEach((b) =>
-    b.classList.toggle("active", b.dataset.mode === mode)
-  );
-
-  const retained = allPlats.filter((p) => (mode === "all_except" ? !sel.has(p.slug) : sel.has(p.slug))).length;
-  $("cbPlatCounter").textContent =
-    retained === allPlats.length && allPlats.length > 0
-      ? T().cbPlatAllLabel
-      : tf("platformsCount", { n: retained });
-
-  $("cbPlatGrid").innerHTML = allPlats
-    .map((pl) => {
-      const checked = sel.has(pl.slug);
-      return `
-        <label class="plat-item ${checked ? "checked" : ""}">
-          <span class="plat-left">
-            <input type="checkbox" data-cb-plat="${esc(pl.slug)}" ${checked ? "checked" : ""}>
-            <span class="plat-name" title="${esc(pl.name)} (${esc(pl.slug)})">${esc(pl.slug)}</span>
-          </span>
-          <span class="plat-cnt">${pl.rom_count || 0}</span>
-        </label>
-      `;
-    })
-    .join("");
-
-  $("cbPlatGrid").querySelectorAll("input[data-cb-plat]").forEach((cbEl) => {
-    cbEl.addEventListener("change", () => {
-      const slug = cbEl.dataset.cbPlat;
-      const cur = new Set(S.toolsConfig.collection_builder.platforms.selected || []);
-      if (cbEl.checked) cur.add(slug);
-      else cur.delete(slug);
-      S.toolsConfig.collection_builder.platforms.selected = [...cur].sort();
-      renderCbPlatforms();
-    });
+  renderPlatformFilterGrid({
+    modeId: "cbPlatMode", counterId: "cbPlatCounter", gridId: "cbPlatGrid",
+    platCfg: cb.platforms, defaultMode: "all_except", showAllLabel: true,
+    onChange: renderCbPlatforms,
   });
 }
 
@@ -806,17 +675,6 @@ function collectImpPayload(includeListText = true) {
 }
 
 /* ---------- Browser File Writing & Tool 1 Exports ---------- */
-function triggerBrowserDownload(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
 /** Overwrite exported text files directly inside the user's chosen local folder via File System Access API. */
 async function writeFilesToDirHandle(dirHandle, files) {
   for (const f of files) {

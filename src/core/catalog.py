@@ -54,6 +54,16 @@ def norm_fs_rel(fs_path: str) -> str:
     return p
 
 
+def normalize_platform_filter(raw: dict | None, default_mode: str = "all_except") -> dict:
+    """Normalize a platform scope dictionary into `{mode: include_only|all_except, selected: [...]}`."""
+    src = raw if isinstance(raw, dict) else {}
+    mode = src.get("mode", default_mode)
+    if mode not in ("include_only", "all_except"):
+        mode = default_mode
+    selected = sorted({str(s).strip() for s in (src.get("selected") or []) if str(s).strip()})
+    return {"mode": mode, "selected": selected}
+
+
 def platform_in_step_a(platform_slug: str, plat_cfg: dict) -> bool:
     """Evaluate whether a platform slug passes a platform filter (include_only or all_except)."""
     selected = set(plat_cfg.get("selected", []))

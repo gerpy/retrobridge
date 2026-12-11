@@ -262,14 +262,91 @@ function _arcadeSourceDisplayName(src) {
   return m ? m[1].trim() : (src.label || src.id);
 }
 
-// Step C: render one card per visible RomM 5.5.2+ arcade platform (fbneo, fba, mame, neogeomvs...)
-// listing every discovered subfolder (e.g. Master/fbneo/cps1) with priority order and target override.
+/** Render HTML for one Step C arcade platform card with source checkboxes and priority arrows. */
+function _renderArcadeCardHtml(slug, cfg, srcs) {
+  const t = T();
+  const byId = Object.fromEntries(srcs.map((s) => [s.id, s]));
+  const checkedIds = (cfg.sources || []).filter((sid) => Boolean(byId[sid]));
+  const checkedSet = new Set(checkedIds);
+  const orderedSrcs = [...checkedIds.map((sid) => byId[sid]), ...srcs.filter((s) => !checkedSet.has(s.id))];
+  const showPriority = checkedIds.length >= 2;
+  const statusCls = checkedIds.length > 0 ? "pill pill-accent" : (slug === "arcade" ? "status-pill status-warn" : "pill");
+
+  return `
+    <div class="arc-card" data-slug="${slug}">
+      <div class="arc-head">
+        <span class="arc-plat-title">${esc(slug)}</span>
+        <span class="${statusCls}">${esc(tf("arcSelectedCount", { a: checkedIds.length, b: srcs.length }))}</span>
+      </div>
+      <div class="arc-sources-grid">
+        ${orderedSrcs.map((s) => {
+          const isChecked = checkedSet.has(s.id);
+          const prioIdx = isChecked ? checkedIds.indexOf(s.id) : -1;
+          return `
+            <div class="arc-src-item ${isChecked ? "checked" : ""}" data-sid="${esc(s.id)}">
+              <div class="arc-src-top">
+                <label class="arc-src-main">
+                  <input type="checkbox" class="arc-src-cb" value="${esc(s.id)}" ${isChecked ? "checked" : ""}>
+                  <span class="arc-src-name" title="${esc(s.label)}">${esc(_arcadeSourceDisplayName(s))}</span>
+                </label>
+                <span class="plat-count">${s.file_count}</span>
+              </div>
+              <div class="arc-src-bottom">
+                <span class="arc-src-path" title="${esc(s.id)}">${esc(s.id)}</span>
+                ${showPriority && isChecked ? `
+                  <span class="arc-prio-box">
+                    <span class="arc-prio-pill">#${prioIdx + 1}</span>
+                    <button type="button" class="arc-move-btn arc-up" data-sid="${esc(s.id)}" title="${esc(t.arcMoveUp)}" ${prioIdx === 0 ? "disabled" : ""}>↑</button>
+                    <button type="button" class="arc-move-btn arc-dn" data-sid="${esc(s.id)}" title="${esc(t.arcMoveDown)}" ${prioIdx === checkedIds.length - 1 ? "disabled" : ""}>↓</button>
+                  </span>` : ""}
+              </div>
+            </div>`;
+        }).join("")}
+      </div>
+      <div class="arc-foot">
+        <label class="field" style="flex:1 1 155px; max-width:220px;">${esc(t.arcTargetLabel)}
+          <input type="text" class="arc-tdir" value="${esc(cfg.target_dir || "")}" placeholder="${esc(t.arcTargetPlaceholder)}">
+        </label>
+        <label class="check-line" style="font-size:12px; padding-bottom:5px;">
+          <input type="checkbox" class="arc-dedupe" ${cfg.dedupe_homonyms !== false ? "checked" : ""}>
+          ${esc(t.arcDedupe)}
+        </label>
+      </div>
+    </div>`;
+}
+
+/** Attach checkbox, priority reorder, target override, and dedupe listeners on one arcade card. */
+function _bindArcadeCardEvents(card, cfg) {
+  const moveSource = (sid, delta) => {
+    const list = [...(cfg.sources || [])];
+    const i = list.indexOf(sid);
+    const j = i + delta;
+    if (i >= 0 && j >= 0 && j < list.length) {
+      [list[i], list[j]] = [list[j], list[i]];
+      cfg.sources = list;
+      renderArcadeSection();
+    }
+  };
+  card.querySelectorAll(".arc-src-cb").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const list = (cfg.sources || []).filter((x) => x !== cb.value);
+      if (cb.checked) list.push(cb.value);
+      cfg.sources = list;
+      renderArcadeSection();
+    });
+  });
+  card.querySelectorAll(".arc-up").forEach((btn) => btn.addEventListener("click", () => moveSource(btn.dataset.sid, -1)));
+  card.querySelectorAll(".arc-dn").forEach((btn) => btn.addEventListener("click", () => moveSource(btn.dataset.sid, 1)));
+  card.querySelector(".arc-tdir").addEventListener("input", (e) => { cfg.target_dir = e.target.value.trim(); });
+  card.querySelector(".arc-dedupe").addEventListener("change", (e) => { cfg.dedupe_homonyms = e.target.checked; });
+}
+
+/** Step C: render one card per visible RomM 5.5.2+ arcade platform with source priority and overrides. */
 function renderArcadeSection() {
   const t = T();
   const p = S.romPreset;
-  const sources = S.state?.arcade_sources || [];
   const byPlat = {};
-  sources.forEach((s) => (byPlat[s.platform_slug] ||= []).push(s));
+  (S.state?.arcade_sources || []).forEach((s) => (byPlat[s.platform_slug] ||= []).push(s));
   const arcSlugs = S.state?.arcade_platforms || ["fbneo", "fba", "mame", "mame-advmame", "neogeomvs", "neogeoaes", "arcade"];
   const retained = getRomSelectedPlatformsSet();
   const hasForce = p.collection_blocks.some((b) => b.scope === "all" && b.conditions?.length);
@@ -282,17 +359,9 @@ function renderArcadeSection() {
     return;
   }
 
-  // Ensure config entry exists for every visible arcade platform (default: all discovered subfolders checked)
   p.arcade.platforms ||= {};
   visible.forEach((slug) => {
-    if (!p.arcade.platforms[slug]) {
-      p.arcade.platforms[slug] = {
-        sources: (byPlat[slug] || []).map((s) => s.id),
-        target_dir: "",
-        per_source_dirs: {},
-        dedupe_homonyms: true,
-      };
-    }
+    p.arcade.platforms[slug] ||= { sources: (byPlat[slug] || []).map((s) => s.id), target_dir: "", per_source_dirs: {}, dedupe_homonyms: true };
   });
 
   quickBar.innerHTML = `
@@ -300,124 +369,18 @@ function renderArcadeSection() {
       <span class="arc-quick-label">${esc(t.arcQuickLabel)}</span>
       <button type="button" class="arc-quick-btn btn-soft" id="btnArcQuickAll">${esc(t.checkAll)}</button>
       <button type="button" class="arc-quick-btn" id="btnArcQuickNone">${esc(t.arcQuickNone)}</button>
-    </div>
-  `;
-
+    </div>`;
   $("btnArcQuickAll").addEventListener("click", () => {
-    for (const slug of visible) {
-      p.arcade.platforms[slug].sources = (byPlat[slug] || []).map((s) => s.id);
-    }
+    visible.forEach((slug) => { p.arcade.platforms[slug].sources = (byPlat[slug] || []).map((s) => s.id); });
     renderArcadeSection();
   });
-
   $("btnArcQuickNone").addEventListener("click", () => {
-    for (const slug of visible) {
-      p.arcade.platforms[slug].sources = [];
-    }
+    visible.forEach((slug) => { p.arcade.platforms[slug].sources = []; });
     renderArcadeSection();
   });
 
-  // Render compact 2-column grid of platform cards
-  $("arcadeContainer").innerHTML = `<div class="arc-cards-grid">` + visible.map((slug) => {
-    const cfg = p.arcade.platforms[slug];
-    const srcs = byPlat[slug] || [];
-    const byId = Object.fromEntries(srcs.map((s) => [s.id, s]));
-
-    const checkedIds = (cfg.sources || []).filter((sid) => Boolean(byId[sid]));
-    const checkedSet = new Set(checkedIds);
-    const orderedSrcs = [
-      ...checkedIds.map((sid) => byId[sid]),
-      ...srcs.filter((s) => !checkedSet.has(s.id)),
-    ];
-
-    const showPriority = checkedIds.length >= 2;
-    const statusCls = checkedIds.length > 0 ? "pill pill-accent" : (slug === "arcade" ? "status-pill status-warn" : "pill");
-
-    return `
-      <div class="arc-card" data-slug="${slug}">
-        <div class="arc-head">
-          <span class="arc-plat-title">${esc(slug)}</span>
-          <span class="${statusCls}">${esc(tf("arcSelectedCount", { a: checkedIds.length, b: srcs.length }))}</span>
-        </div>
-
-        <div class="arc-sources-grid">
-          ${orderedSrcs.map((s) => {
-            const isChecked = checkedSet.has(s.id);
-            const prioIdx = isChecked ? checkedIds.indexOf(s.id) : -1;
-            const shortName = _arcadeSourceDisplayName(s);
-            return `
-              <div class="arc-src-item ${isChecked ? "checked" : ""}" data-sid="${esc(s.id)}">
-                <div class="arc-src-top">
-                  <label class="arc-src-main">
-                    <input type="checkbox" class="arc-src-cb" value="${esc(s.id)}" ${isChecked ? "checked" : ""}>
-                    <span class="arc-src-name" title="${esc(s.label)}">${esc(shortName)}</span>
-                  </label>
-                  <span class="plat-count">${s.file_count}</span>
-                </div>
-                <div class="arc-src-bottom">
-                  <span class="arc-src-path" title="${esc(s.id)}">${esc(s.id)}</span>
-                  ${showPriority && isChecked ? `
-                    <span class="arc-prio-box">
-                      <span class="arc-prio-pill">#${prioIdx + 1}</span>
-                      <button type="button" class="arc-move-btn arc-up" data-sid="${esc(s.id)}" title="${esc(t.arcMoveUp)}" ${prioIdx === 0 ? "disabled" : ""}>↑</button>
-                      <button type="button" class="arc-move-btn arc-dn" data-sid="${esc(s.id)}" title="${esc(t.arcMoveDown)}" ${prioIdx === checkedIds.length - 1 ? "disabled" : ""}>↓</button>
-                    </span>
-                  ` : ""}
-                </div>
-              </div>
-            `;
-          }).join("")}
-        </div>
-
-        <div class="arc-foot">
-          <label class="field" style="flex:1 1 155px; max-width:220px;">${esc(t.arcTargetLabel)}
-            <input type="text" class="arc-tdir" value="${esc(cfg.target_dir || "")}" placeholder="${esc(t.arcTargetPlaceholder)}">
-          </label>
-          <label class="check-line" style="font-size:12px; padding-bottom:5px;">
-            <input type="checkbox" class="arc-dedupe" ${cfg.dedupe_homonyms !== false ? "checked" : ""}>
-            ${esc(t.arcDedupe)}
-          </label>
-        </div>
-      </div>
-    `;
-  }).join("") + `</div>`;
-
-  $("arcadeContainer").querySelectorAll(".arc-card").forEach((card) => {
-    const slug = card.dataset.slug;
-    const cfg = p.arcade.platforms[slug];
-    card.querySelectorAll(".arc-src-cb").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        const list = (cfg.sources || []).filter((x) => x !== cb.value);
-        if (cb.checked) list.push(cb.value);
-        cfg.sources = list;
-        renderArcadeSection();
-      });
-    });
-    card.querySelectorAll(".arc-up").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const list = [...(cfg.sources || [])];
-        const i = list.indexOf(btn.dataset.sid);
-        if (i > 0) {
-          [list[i - 1], list[i]] = [list[i], list[i - 1]];
-          cfg.sources = list;
-          renderArcadeSection();
-        }
-      });
-    });
-    card.querySelectorAll(".arc-dn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const list = [...(cfg.sources || [])];
-        const i = list.indexOf(btn.dataset.sid);
-        if (i >= 0 && i < list.length - 1) {
-          [list[i], list[i + 1]] = [list[i + 1], list[i]];
-          cfg.sources = list;
-          renderArcadeSection();
-        }
-      });
-    });
-    card.querySelector(".arc-tdir").addEventListener("input", (e) => { cfg.target_dir = e.target.value.trim(); });
-    card.querySelector(".arc-dedupe").addEventListener("change", (e) => { cfg.dedupe_homonyms = e.target.checked; });
-  });
+  $("arcadeContainer").innerHTML = `<div class="arc-cards-grid">${visible.map((slug) => _renderArcadeCardHtml(slug, p.arcade.platforms[slug], byPlat[slug] || [])).join("")}</div>`;
+  $("arcadeContainer").querySelectorAll(".arc-card").forEach((card) => _bindArcadeCardEvents(card, p.arcade.platforms[card.dataset.slug]));
 }
 
 $("homonymsDetails").addEventListener("toggle", async (e) => {

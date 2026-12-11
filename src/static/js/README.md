@@ -11,7 +11,7 @@ Vanilla JavaScript modules loaded in deterministic order at the bottom of `src/u
 
 | File | Role |
 | --- | --- |
-| `common.js` | Global state `S`, DOM helper `$()`, XSS-safe `esc()`, `api()` wrapper (preserving HTTP status & diagnostic payload), `applyTranslations()`, async job poller/reconnection (`attachToRunningJob`), and shared confirm/hardlink-error modals. |
+| `common.js` | Global state `S`, DOM helpers (`$()`, `esc()`, `bindTextPairs()`, `renderPlatformFilterGrid()`, `buildCollectionOptionsHtml()`, `triggerBrowserDownload()`), `api()` wrapper, `applyTranslations()`, async job poller, and shared confirm/hardlink-error modals. |
 | `tab_roms.js` | Tab 1 (ROMs pane): ROM preset sidebar/editor, Step A platforms, Step B DNF collection blocks, Step C arcade sources & homonyms, Step D protected folder packs, and hardlink error modal trigger. |
 | `tab_bios.js` | Tab 1 (BIOS pane): BIOS preset sidebar/editor, platform filter, live mapped firmware preview, and dry-run/apply controls. |
 | `tab_deploy.js` | Tab 2 (Deploy): ROM/BIOS SFTP target sidebars, LAN/Tailscale WAN endpoint toggle, per-file exclusion template picker, password-preserving ROM↔BIOS cloning, SFTP test, and push confirmation. |

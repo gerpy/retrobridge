@@ -247,9 +247,7 @@ def normalize_tools_config(data: dict | None) -> dict:
 
     # 1. Tool 1: rom_lists
     rl_in = data.get("rom_lists") if isinstance(data.get("rom_lists"), dict) else {}
-    plat_in = rl_in.get("platforms") if isinstance(rl_in.get("platforms"), dict) else {}
-    mode = "all_except" if plat_in.get("mode") == "all_except" else "include_only"
-    selected = sorted({str(x).strip() for x in (plat_in.get("selected") or []) if str(x).strip()})
+    rl_plats = catalog.normalize_platform_filter(rl_in.get("platforms"), default_mode="include_only")
     export_fmt = "tsv" if rl_in.get("export_format") == "tsv" else "txt"
 
     fn_in = rl_in.get("custom_filenames") if isinstance(rl_in.get("custom_filenames"), dict) else {}
@@ -257,33 +255,28 @@ def normalize_tools_config(data: dict | None) -> dict:
     if not migrated_fn_in.get("collection_a_minus_b") and migrated_fn_in.get("collection_diff"):
         migrated_fn_in["collection_a_minus_b"] = migrated_fn_in["collection_diff"]
 
-    clean_fns: dict[str, str] = {}
-    for k in ALL_EXPORT_KEYS:
-        val = str(migrated_fn_in.get(k) or "").strip()
-        clean_fns[k] = sanitize_export_filename(val, "", default_ext=export_fmt) if val else ""
-
+    clean_fns = {
+        k: sanitize_export_filename(str(migrated_fn_in.get(k) or "").strip(), "", default_ext=export_fmt)
+        if str(migrated_fn_in.get(k) or "").strip() else ""
+        for k in ALL_EXPORT_KEYS
+    }
     dir_name = _UNSAFE_FNAME_RE.sub("", str(rl_in.get("local_dir_name") or "").strip())[:120]
 
     # 2. Tool 2: collection_builder
     cb_in = data.get("collection_builder") if isinstance(data.get("collection_builder"), dict) else {}
-    cb_plat_in = cb_in.get("platforms") if isinstance(cb_in.get("platforms"), dict) else {}
-    cb_mode = "include_only" if cb_plat_in.get("mode") == "include_only" else "all_except"
-    cb_sel = sorted({str(x).strip() for x in (cb_plat_in.get("selected") or []) if str(x).strip()})
+    cb_plats = catalog.normalize_platform_filter(cb_in.get("platforms"), default_mode="all_except")
     cb_arc = cb_in.get("arcade_mode") if cb_in.get("arcade_mode") in VALID_BUILDER_ARCADE_MODES else "editorial_canonical"
 
     # 3. Tool 3: collection_importer (migrate legacy homonym_mode values cleanly)
     imp_in = data.get("collection_importer") if isinstance(data.get("collection_importer"), dict) else {}
     raw_imp_mode = str(imp_in.get("homonym_mode") or "").strip()
-    if raw_imp_mode in ("all_arcade_variants", "exact_plus_arcade_variants"):
-        imp_mode = "exact_plus_arcade_variants"
-    else:
-        imp_mode = "exact"
+    imp_mode = "exact_plus_arcade_variants" if raw_imp_mode in ("all_arcade_variants", "exact_plus_arcade_variants") else "exact"
 
     return {
         "schema_version": 3,
         "rom_lists": {
             "configured": bool(rl_in.get("configured", bool(rl_in))),
-            "platforms": {"mode": mode, "selected": selected},
+            "platforms": rl_plats,
             "export_format": export_fmt,
             "editorial_merge_arcade": bool(rl_in.get("editorial_merge_arcade", True)),
             "western_game_names": bool(rl_in.get("western_game_names", True)),
@@ -299,7 +292,7 @@ def normalize_tools_config(data: dict | None) -> dict:
             "target_name": str(cb_in.get("target_name") or "").strip()[:120],
             "target_description": str(cb_in.get("target_description") or "").strip()[:400],
             "is_public": bool(cb_in.get("is_public", False)),
-            "platforms": {"mode": cb_mode, "selected": cb_sel},
+            "platforms": cb_plats,
             "arcade_mode": cb_arc,
             "expr": normalize_expr_node(cb_in.get("expr"), depth=0) if cb_in.get("expr") else _default_builder_expr(),
         },
@@ -540,35 +533,14 @@ def build_rom_lists_zip(payload: dict) -> tuple[str, bytes]:
 
 # ---------- Tool 2: RomM Collection Builder (Hierarchical Set Operations) ----------
 
-def _evaluate_builder_selection(payload: dict) -> dict:
-    """Evaluate a Collection Builder payload read-only against RomM and return matched ROMs and metadata."""
-    cb = normalize_tools_config({"collection_builder": payload})["collection_builder"]
-    expr = cb["expr"]
-    plat_cfg = cb["platforms"]
-    arcade_mode = cb["arcade_mode"]
-    target_name = cb["target_name"]
-    western_names = bool(payload.get("western_game_names", True))
-
-    referenced = collect_expr_collection_refs(expr)
-    if not referenced:
-        raise ValueError("Please select at least one RomM collection in the expression tree.")
-
-    all_roms = romm_client.fetch_all_roms()
-    col_list, warnings = romm_client.fetch_collections(with_rom_ids=True)
-    col_by_ref = {c["ref"]: c for c in col_list}
-    col_names = {c["ref"]: c["name"] for c in col_list}
-
-    missing_refs = sorted(ref for ref in referenced if ref not in col_by_ref)
-    if missing_refs:
-        raise ValueError(f"Unknown RomM collection(s): {', '.join(missing_refs)}")
-
-    existing_manual_names = {
-        (c.get("name") or "").strip().lower()
-        for c in col_list
-        if c.get("kind") == "manual" and (c.get("name") or "").strip()
-    }
-    name_exists = bool(target_name) and target_name.lower() in existing_manual_names
-
+def _match_builder_roms(
+    all_roms: list[dict],
+    col_list: list[dict],
+    plat_cfg: dict,
+    expr: dict,
+    arcade_mode: str,
+) -> list[dict]:
+    """Filter `all_roms` through platform scope, arcade filename propagation, and the boolean expression tree."""
     rom_to_colls: dict[int, set[str]] = {}
     for c in col_list:
         ref = c["ref"]
@@ -590,50 +562,59 @@ def _evaluate_builder_selection(payload: dict) -> dict:
         pslug = (r.get("platform_slug") or "").strip()
         if not catalog.platform_in_step_a(pslug, plat_cfg):
             continue
-        rid = int(r["id"])
-        rcolls = set(rom_to_colls.get(rid, set()))
+        rcolls = set(rom_to_colls.get(int(r["id"]), set()))
         if arcade_mode != "strict" and pslug in config.ARCADE_PLATFORMS_SET:
             fn = (r.get("fs_name") or "").strip().lower()
             if fn and fn in arcade_fname_colls:
                 rcolls.update(arcade_fname_colls[fn])
-
-        res = evaluate_expr_node(expr, rcolls)
-        if res is True:
+        if evaluate_expr_node(expr, rcolls) is True:
             matched.append(r)
 
-    if arcade_mode == "editorial_canonical":
-        matched = catalog.dedupe_arcade_editorial(matched)
+    return catalog.dedupe_arcade_editorial(matched) if arcade_mode == "editorial_canonical" else matched
+
+
+def _evaluate_builder_selection(payload: dict) -> dict:
+    """Evaluate a Collection Builder payload read-only against RomM and return matched ROMs and metadata."""
+    cb = normalize_tools_config({"collection_builder": payload})["collection_builder"]
+    expr, plat_cfg, arcade_mode, target_name = cb["expr"], cb["platforms"], cb["arcade_mode"], cb["target_name"]
+    western_names = bool(payload.get("western_game_names", True))
+
+    referenced = collect_expr_collection_refs(expr)
+    if not referenced:
+        raise ValueError("Please select at least one RomM collection in the expression tree.")
+
+    all_roms = romm_client.fetch_all_roms()
+    col_list, warnings = romm_client.fetch_collections(with_rom_ids=True)
+    col_by_ref = {c["ref"]: c for c in col_list}
+    missing_refs = sorted(ref for ref in referenced if ref not in col_by_ref)
+    if missing_refs:
+        raise ValueError(f"Unknown RomM collection(s): {', '.join(missing_refs)}")
+
+    existing_manual_names = {
+        (c.get("name") or "").strip().lower()
+        for c in col_list if c.get("kind") == "manual" and (c.get("name") or "").strip()
+    }
+    matched = _match_builder_roms(all_roms, col_list, plat_cfg, expr, arcade_mode)
 
     detail_cache: dict[int, dict] = {}
     rows = catalog.sort_rom_rows([catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache) for r in matched])
-
     plat_counts: dict[str, int] = {}
     for plat, _, _, _ in rows:
         plat_counts[plat] = plat_counts.get(plat, 0) + 1
 
     rom_ids = sorted({int(r["id"]) for r in matched if r.get("id") is not None})
-    formula = format_expr_formula(expr, col_names, is_root=True)
-    txt_content = catalog.format_rom_rows_txt(rows)
-
     return {
-        "cb": cb,
-        "target_name": target_name,
-        "name_exists": name_exists,
-        "formula": formula,
-        "arcade_mode": arcade_mode,
-        "total_roms": len(rom_ids),
-        "rom_ids": rom_ids,
+        "cb": cb, "target_name": target_name,
+        "name_exists": bool(target_name) and target_name.lower() in existing_manual_names,
+        "formula": format_expr_formula(expr, {c["ref"]: c["name"] for c in col_list}, is_root=True),
+        "arcade_mode": arcade_mode, "total_roms": len(rom_ids), "rom_ids": rom_ids,
         "platform_counts": dict(sorted(plat_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))),
-        "preview_rows": [
-            {"platform": p, "subfolder": s, "rom": fn, "game": g}
-            for p, s, fn, g in rows[:300]
-        ],
+        "preview_rows": [{"platform": p, "subfolder": s, "rom": fn, "game": g} for p, s, fn, g in rows[:300]],
         "truncated": len(rows) > 300,
-        "txt_content": txt_content,
+        "txt_content": catalog.format_rom_rows_txt(rows),
         "txt_filename": (
             f"romm-collection-preview-{catalog.slugify_filename_part(target_name)}.txt"
-            if target_name
-            else "romm-collection-preview.txt"
+            if target_name else "romm-collection-preview.txt"
         ),
         "warnings": warnings,
     }
@@ -706,89 +687,55 @@ def create_collection_from_builder(payload: dict) -> dict:
 
 # ---------- Tool 3: Collection Import (.txt / .tsv -> New RomM Collection) ----------
 
-def parse_import_list_lines(raw_text: str, known_platforms: set[str]) -> list[dict]:
-    """Parse .txt or .tsv ROM list lines into {line_no, raw, platform, subfolder, rom_name} entries.
+def _parse_single_import_line(line_no: int, line: str, known_low: set[str]) -> dict | None:
+    """Parse one non-comment `.txt`/`.tsv` import line into `{line_no, raw, platform, subfolder, rom_name}`."""
+    # 1. Tab-separated line (4-col / 3-col / 2-col TSV export)
+    if "\t" in line:
+        cols = [c.strip() for c in line.split("\t")]
+        if line_no == 1 and cols[0].lower() == "platform" and len(cols) >= 3 and cols[2].lower() == "rom":
+            return None
+        if len(cols) >= 3:
+            plat, sub, rom_fn = cols[0].lower(), cols[1].strip("/").lower(), cols[2]
+        elif len(cols) == 2 and cols[0].lower() in known_low:
+            plat, sub, rom_fn = cols[0].lower(), "", cols[1]
+        else:
+            plat, sub, rom_fn = "", "", cols[0]
+        return {"line_no": line_no, "raw": line, "platform": plat, "subfolder": sub, "rom_name": rom_fn} if rom_fn else None
 
-    Every line is expected to carry an explicit platform ([platform], [platform/subfolder],
-    'platform | rom', or TSV column 1). The trailing game-title column is optional.
-    Lines without a platform are kept with platform='' so the validator can flag them explicitly.
-    """
+    # 2. Optional leading "[platform]" or "[platform/subfolder]" bracket prefix
+    plat, sub, rest = "", "", line
+    m = _BRACKET_PREFIX_RE.match(rest)
+    if m:
+        parts = [p for p in m.group(1).strip().strip("/").split("/") if p]
+        if parts and (parts[0].lower() in known_low or not known_low):
+            plat, sub, rest = parts[0].lower(), "/".join(parts[1:]).lower(), m.group(2).strip()
+
+    # 3. Strip optional trailing game title on '|' (or legacy ' — ')
+    if "|" in rest:
+        pipe_parts = [p.strip() for p in rest.split("|")]
+        first_parts = [p for p in pipe_parts[0].strip("/").split("/") if p]
+        if not plat and len(pipe_parts) >= 2 and first_parts and first_parts[0].lower() in known_low:
+            plat, sub, rom_fn = first_parts[0].lower(), "/".join(first_parts[1:]).lower(), pipe_parts[1]
+        else:
+            rom_fn = pipe_parts[0]
+    elif " — " in rest:
+        rom_fn = rest.split(" — ", 1)[0].strip()
+    else:
+        rom_fn = rest.strip()
+    return {"line_no": line_no, "raw": line, "platform": plat, "subfolder": sub, "rom_name": rom_fn} if rom_fn else None
+
+
+def parse_import_list_lines(raw_text: str, known_platforms: set[str]) -> list[dict]:
+    """Parse `.txt` or `.tsv` ROM list lines into structured entries, preserving bare lines for validation."""
     entries: list[dict] = []
     known_low = {p.lower() for p in known_platforms}
-
     for line_no, raw_line in enumerate(str(raw_text or "").splitlines(), start=1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-
-        # 1. Tab-separated line (4-col / 3-col / 2-col TSV export)
-        if "\t" in line:
-            cols = [c.strip() for c in line.split("\t")]
-            # Skip standard TSV header row
-            if line_no == 1 and cols[0].lower() == "platform" and (len(cols) >= 3 and cols[2].lower() == "rom"):
-                continue
-            if len(cols) >= 3:
-                plat, sub, rom_fn = cols[0].lower(), cols[1].strip("/").lower(), cols[2]
-            elif len(cols) == 2:
-                # Require column 1 to be a known platform; otherwise mark platform missing
-                if cols[0].lower() in known_low:
-                    plat, sub, rom_fn = cols[0].lower(), "", cols[1]
-                else:
-                    plat, sub, rom_fn = "", "", cols[0]
-            else:
-                plat, sub, rom_fn = "", "", cols[0]
-            if rom_fn:
-                entries.append({
-                    "line_no": line_no,
-                    "raw": line,
-                    "platform": plat,
-                    "subfolder": sub,
-                    "rom_name": rom_fn,
-                })
-            continue
-
-        plat, sub = "", ""
-        rest = line
-
-        # 2. Leading "[platform]" or "[platform/subfolder]" prefix
-        m = _BRACKET_PREFIX_RE.match(rest)
-        if m:
-            loc_cand = m.group(1).strip().strip("/")
-            parts = [p for p in loc_cand.split("/") if p]
-            # Accept leading [...] as location when its first segment is a real RomM platform
-            if parts and (parts[0].lower() in known_low or not known_low):
-                plat = parts[0].lower()
-                sub = "/".join(parts[1:]).lower()
-                rest = m.group(2).strip()
-
-        # 3. Strip optional trailing game title on '|' (or legacy ' — ')
-        if "|" in rest:
-            pipe_parts = [p.strip() for p in rest.split("|")]
-            # Also support "platform/sub | rom | game" or "platform/sub | rom" without brackets
-            if not plat and len(pipe_parts) >= 2:
-                first_parts = [p for p in pipe_parts[0].strip("/").split("/") if p]
-                if first_parts and first_parts[0].lower() in known_low:
-                    plat = first_parts[0].lower()
-                    sub = "/".join(first_parts[1:]).lower()
-                    rom_fn = pipe_parts[1]
-                else:
-                    rom_fn = pipe_parts[0]
-            else:
-                rom_fn = pipe_parts[0]
-        elif " — " in rest:
-            rom_fn = rest.split(" — ", 1)[0].strip()
-        else:
-            rom_fn = rest.strip()
-
-        if rom_fn:
-            entries.append({
-                "line_no": line_no,
-                "raw": line,
-                "platform": plat,
-                "subfolder": sub,
-                "rom_name": rom_fn,
-            })
-
+        parsed = _parse_single_import_line(line_no, line, known_low)
+        if parsed is not None:
+            entries.append(parsed)
     return entries
 
 

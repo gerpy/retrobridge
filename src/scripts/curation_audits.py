@@ -199,15 +199,11 @@ def _short_source_label(source_id: str) -> str:
 
 
 def _normalize_platform_filter(raw_plat: dict | None) -> dict | None:
-    """Normalize an optional {mode, selected} platform filter payload."""
+    """Normalize an optional {mode, selected} platform filter payload (None when unfiltered)."""
     if not isinstance(raw_plat, dict):
         return None
-    mode = "include_only" if raw_plat.get("mode") == "include_only" else "all_except"
-    selected = sorted({str(x).strip() for x in (raw_plat.get("selected") or []) if str(x).strip()})
-    # No-op filter (all_except with empty exclusion list) -> treat as unfiltered
-    if mode == "all_except" and not selected:
-        return None
-    return {"mode": mode, "selected": selected}
+    norm = catalog.normalize_platform_filter(raw_plat, default_mode="all_except")
+    return None if (norm["mode"] == "all_except" and not norm["selected"]) else norm
 
 
 def _platform_scope_suffix(plat_cfg: dict | None) -> str:
@@ -1071,6 +1067,24 @@ def _is_unidentified_rom(rom: dict) -> bool:
     return False
 
 
+def _scan_hygiene_issues(scoped_roms: list[dict], detail_cache: dict[int, dict]) -> tuple[list[dict], list[str], list[dict], list[str], list[dict]]:
+    """Classify scoped ROMs into PAL-only home console, multi-disc health, and unidentified RomM issues."""
+    pal_roms, pal_lines, multidisc_roms, multidisc_lines, unidentified_roms = [], [], [], [], []
+    for r in scoped_roms:
+        pslug = (r.get("platform_slug") or "").strip().lower()
+        if pslug in PAL_SENSITIVE_HOME_CONSOLES and _is_pal_only_rom(r):
+            pal_roms.append(r)
+            reg_str = ", ".join(r.get("regions") or []) or "filename tag"
+            pal_lines.append(_format_audit_rom_line(r, detail_cache, suffix=f"region: {reg_str}"))
+        md_issue = _check_multidisc_health_for_rom(r)
+        if md_issue:
+            multidisc_roms.append(r)
+            multidisc_lines.append(_format_audit_rom_line(r, detail_cache, suffix=md_issue))
+        if _is_unidentified_rom(r):
+            unidentified_roms.append(r)
+    return pal_roms, pal_lines, multidisc_roms, multidisc_lines, unidentified_roms
+
+
 def run_audit_hygiene(payload: dict | None = None) -> dict:
     """Audit catalog hygiene: 50/60 Hz PAL home consoles, multi-disc integrity, and unidentified ROMs."""
     opts = payload if isinstance(payload, dict) else {}
@@ -1081,76 +1095,22 @@ def run_audit_hygiene(payload: dict | None = None) -> dict:
     col_list, warnings = romm_client.fetch_collections(with_rom_ids=bool(collection_ref))
     scoped_roms, scope_col = _resolve_collection_scope(collection_ref, all_roms, col_list)
     if plat_cfg is not None:
-        scoped_roms = [
-            r for r in scoped_roms
-            if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)
-        ]
+        scoped_roms = [r for r in scoped_roms if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)]
     detail_cache: dict[int, dict] = {}
-
-    pal_roms: list[dict] = []
-    pal_lines: list[str] = []
-    multidisc_roms: list[dict] = []
-    multidisc_lines: list[str] = []
-    unidentified_roms: list[dict] = []
-
-    for r in scoped_roms:
-        pslug = (r.get("platform_slug") or "").strip().lower()
-
-        if pslug in PAL_SENSITIVE_HOME_CONSOLES and _is_pal_only_rom(r):
-            pal_roms.append(r)
-            reg_str = ", ".join(r.get("regions") or []) or "filename tag"
-            pal_lines.append(_format_audit_rom_line(r, detail_cache, suffix=f"region: {reg_str}"))
-
-        md_issue = _check_multidisc_health_for_rom(r)
-        if md_issue:
-            multidisc_roms.append(r)
-            multidisc_lines.append(_format_audit_rom_line(r, detail_cache, suffix=md_issue))
-
-        if _is_unidentified_rom(r):
-            unidentified_roms.append(r)
+    pal_roms, pal_lines, multidisc_roms, multidisc_lines, unidentified_roms = _scan_hygiene_issues(scoped_roms, detail_cache)
 
     categories = [
-        _make_category(
-            key="pal_home_consoles",
-            rom_list=pal_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - PAL Home Consoles",
-            default_filename="audit-hygiene-pal-home-consoles.txt",
-            scope_col=scope_col,
-            display_lines=pal_lines,
-        ),
-        _make_category(
-            key="multidisc_health",
-            rom_list=multidisc_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Multi-Disc Issues",
-            default_filename="audit-hygiene-multidisc.txt",
-            scope_col=scope_col,
-            display_lines=multidisc_lines,
-        ),
-        _make_category(
-            key="unidentified_romm",
-            rom_list=unidentified_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Unidentified in RomM",
-            default_filename="audit-hygiene-unidentified.txt",
-            scope_col=scope_col,
-        ),
+        _make_category("pal_home_consoles", pal_roms, detail_cache, "Audit - PAL Home Consoles", "audit-hygiene-pal-home-consoles.txt", scope_col=scope_col, display_lines=pal_lines),
+        _make_category("multidisc_health", multidisc_roms, detail_cache, "Audit - Multi-Disc Issues", "audit-hygiene-multidisc.txt", scope_col=scope_col, display_lines=multidisc_lines),
+        _make_category("unidentified_romm", unidentified_roms, detail_cache, "Audit - Unidentified in RomM", "audit-hygiene-unidentified.txt", scope_col=scope_col),
     ]
-
     logging_store.append_log(
-        "curation",
-        "INFO",
-        f"Audit Hygiene (col={scope_col['name'] if scope_col else 'all'}): "
-        f"pal={len(pal_roms)}, multidisc={len(multidisc_roms)}, unidentified={len(unidentified_roms)}",
+        "curation", "INFO",
+        f"Audit Hygiene (col={scope_col['name'] if scope_col else 'all'}): pal={len(pal_roms)}, multidisc={len(multidisc_roms)}, unidentified={len(unidentified_roms)}",
     )
     return {
-        "ok": True,
-        "tool": "hygiene",
-        "scope_collection": scope_col["name"] if scope_col else "",
-        "total_roms": len(scoped_roms),
-        "categories": categories,
-        "warnings": warnings,
+        "ok": True, "tool": "hygiene", "scope_collection": scope_col["name"] if scope_col else "",
+        "total_roms": len(scoped_roms), "categories": categories, "warnings": warnings,
     }
 
 
