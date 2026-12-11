@@ -5,56 +5,23 @@ RetroBridge Core — OS Mappings (roms-*.tsv, bios-*.tsv) & Protected Folder Pac
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
 License          : GNU GPL v3.0 or later (see LICENSE)
-Description      : Manages user-editable OS mapping tables stored under /data/mappings/
-                   with one-time seeding tracked via .seeded.json so git pulls never
-                   overwrite edited mappings or recreate user-deleted/renamed tables,
-                   plus optional on-demand restoration from src/defaults/mappings/.
+Description      : Manages user-editable OS mapping tables under /data/mappings/ and
+                   per-pack protected folder files under /data/protected-dirs/, both
+                   using one-time .seeded.json seeding from src/defaults/ so git pulls
+                   never overwrite edited files or resurrect deleted/renamed entries.
 """
 
 import fnmatch
-import json
 from pathlib import Path
 
 from core import config, fs, logging_store
 
-SEED_MANIFEST_NAME = ".seeded.json"
 
+# ---------- OS Mapping Tables (/data/mappings/*.tsv) ----------
 
 def infer_mapping_kind(filename: str) -> str:
     """Infer mapping type ('bios' or 'rom') from a TSV filename prefix."""
     return "bios" if Path(filename).name.lower().startswith("bios-") else "rom"
-
-
-def _seed_manifest_path() -> Path:
-    """Return the path to the mapping seed manifest inside the active MAPPINGS_DIR."""
-    return config.MAPPINGS_DIR / SEED_MANIFEST_NAME
-
-
-def _read_seeded_names() -> set[str]:
-    """Read the set of bundled mapping filenames already initialized into MAPPINGS_DIR."""
-    mp = _seed_manifest_path()
-    if not mp.is_file():
-        return set()
-    try:
-        data = json.loads(mp.read_text(encoding="utf-8", errors="replace"))
-        if isinstance(data, dict) and isinstance(data.get("seeded"), list):
-            return {str(x).strip() for x in data["seeded"] if str(x).strip()}
-    except Exception:
-        pass
-    return set()
-
-
-def _write_seeded_names(names: set[str]) -> None:
-    """Atomically persist the set of already-seeded default mapping filenames."""
-    payload = json.dumps({"seeded": sorted(names)}, indent=2) + "\n"
-    fs.write_atomic_text(_seed_manifest_path(), payload)
-
-
-def list_bundled_default_mappings() -> list[Path]:
-    """Return sorted bundled default TSV mapping files from src/defaults/mappings/."""
-    if not config.DEFAULT_MAPPINGS_DIR.is_dir():
-        return []
-    return sorted(config.DEFAULT_MAPPINGS_DIR.glob("*.tsv"))
 
 
 def has_default_mapping(filename: str) -> bool:
@@ -66,45 +33,11 @@ def has_default_mapping(filename: str) -> bool:
 
 
 def ensure_mappings_seeded() -> list[str]:
-    """Copy unseen bundled default mappings into MAPPINGS_DIR once, tracked by .seeded.json.
-
-    Guarantees after git pull / image updates:
-      - User-modified mappings (same filename) are NEVER overwritten.
-      - User-deleted or user-renamed mappings stay listed in .seeded.json and are NEVER recreated.
-      - Brand-new OS mappings introduced in future releases are copied once automatically.
-    """
-    bundled = list_bundled_default_mappings()
-    if not bundled:
-        return []
+    """Copy unseen bundled default mappings into MAPPINGS_DIR once, tracked by .seeded.json."""
     try:
-        config.MAPPINGS_DIR.mkdir(parents=True, exist_ok=True)
+        copied = fs.seed_directory_from_defaults(config.DEFAULT_MAPPINGS_DIR, config.MAPPINGS_DIR, ".tsv")
     except OSError:
         return []
-
-    seeded = _read_seeded_names()
-    copied: list[str] = []
-    changed = False
-
-    for src_file in bundled:
-        fname = src_file.name
-        if fname in seeded:
-            continue
-        dst = config.MAPPINGS_DIR / fname
-        if not dst.is_file():
-            try:
-                content = src_file.read_text(encoding="utf-8", errors="replace")
-                fs.write_atomic_text(dst, content)
-                copied.append(fname)
-            except OSError:
-                continue
-        seeded.add(fname)
-        changed = True
-
-    if changed:
-        try:
-            _write_seeded_names(seeded)
-        except OSError:
-            pass
     if copied:
         logging_store.append_log(
             "mapping",
@@ -131,6 +64,7 @@ def parse_mapping_tsv_text(text: str, kind: str = "rom") -> dict:
             continue
         slug = parts[0]
         target = parts[1].strip()
+        # Preserve special BIOS tokens ('.' root, '-' exclude, './file' root rename)
         if target not in (".", "-"):
             if kind == "bios" and target.startswith("./"):
                 target = "./" + target[2:].strip("/")
@@ -176,8 +110,6 @@ def resolve_mapping_path(filename: str) -> Path:
     raise FileNotFoundError(f"OS mapping file not found: {clean}")
 
 
-# ---------- OS Mapping Tables (roms-*.tsv & bios-*.tsv) ----------
-
 def load_mapping_tsv(filename: str) -> dict[str, str]:
     """Load a mapping TSV file and return its {romm_slug: target_dir} dictionary."""
     p = resolve_mapping_path(filename)
@@ -207,6 +139,7 @@ def _validate_target_path(target: str, kind: str, key: str = "") -> str:
             raise ValueError(f"Invalid BIOS target path: {target!r}")
         return "/".join(parts)
     t = t.strip("/")
+    # Allow spaces and parentheses (e.g. MinUI/NextUI 'Game Boy Advance (GBA)') while blocking traversal
     if not t or "/" in t or "\\" in t or t in (".", ".."):
         raise ValueError(f"Invalid ROM target folder: {target!r}")
     return t
@@ -299,10 +232,10 @@ def reset_mapping_to_default(filename: str) -> dict:
     content = src_file.read_text(encoding="utf-8", errors="replace")
     fs.write_atomic_text(config.MAPPINGS_DIR / clean, content)
 
-    seeded = _read_seeded_names()
+    seeded = fs.read_seeded_names(config.MAPPINGS_DIR)
     if clean not in seeded:
         seeded.add(clean)
-        _write_seeded_names(seeded)
+        fs.write_seeded_names(config.MAPPINGS_DIR, seeded)
 
     k = infer_mapping_kind(clean)
     parsed = parse_mapping_tsv_text(content, kind=k)
@@ -324,16 +257,7 @@ def restore_missing_default_mappings() -> dict:
     if not writable:
         raise PermissionError(f"{config.MAPPINGS_DIR} directory is not writable ({reason}).")
 
-    seeded = _read_seeded_names()
-    restored: list[str] = []
-    for src_file in list_bundled_default_mappings():
-        fname = src_file.name
-        dst = config.MAPPINGS_DIR / fname
-        if not dst.is_file():
-            fs.write_atomic_text(dst, src_file.read_text(encoding="utf-8", errors="replace"))
-            restored.append(fname)
-        seeded.add(fname)
-    _write_seeded_names(seeded)
+    restored = fs.restore_missing_defaults(config.DEFAULT_MAPPINGS_DIR, config.MAPPINGS_DIR, ".tsv")
     if restored:
         logging_store.append_log("mapping", "INFO", f"Restored {len(restored)} missing default mapping(s): {', '.join(restored)}")
     return {"restored": restored, "count": len(restored)}
@@ -343,41 +267,47 @@ def delete_mapping_tsv(filename: str) -> None:
     """Delete an OS mapping TSV file from MAPPINGS_DIR (stays marked as seeded so it will not respawn)."""
     p = resolve_mapping_path(filename)
     p.unlink()
-    seeded = _read_seeded_names()
+    seeded = fs.read_seeded_names(config.MAPPINGS_DIR)
     if has_default_mapping(p.name) and p.name not in seeded:
         seeded.add(p.name)
         try:
-            _write_seeded_names(seeded)
+            fs.write_seeded_names(config.MAPPINGS_DIR, seeded)
         except OSError:
             pass
     logging_store.append_log("mapping", "INFO", f"Deleted mapping '{p.name}'")
 
 
-# ---------- Protected Folder Packs (/data/protected-dirs.txt) ----------
+# ---------- Protected Folder Packs (/data/protected-dirs/<pack>.conf) ----------
 
-def parse_protected_dirs_sections(text: str) -> dict:
-    """Parse INI-style [section] blocks and folder glob patterns from protected-dirs.txt."""
-    sections_order: list[str] = []
-    sections_map: dict[str, list[str]] = {}
-    current_section: str | None = None
+def _normalize_pack_name(raw_name: str) -> str:
+    """Normalize and validate a protected pack identifier (e.g. 'es-de.conf' -> 'es-de')."""
+    clean = Path((raw_name or "").strip()).name
+    for ext in (".conf", ".txt"):
+        if clean.lower().endswith(ext):
+            clean = clean[:-len(ext)]
+            break
+    clean = clean.strip().lower()
+    if not clean or not config.PACK_NAME_RE.match(clean):
+        raise ValueError(f"Invalid protected pack name: {raw_name!r} (allowed: letters, digits, ., _, -).")
+    return clean
 
+
+def has_default_protected_pack(pack_name: str) -> bool:
+    """Return True if a bundled read-only default file exists for `pack_name`."""
+    try:
+        clean = _normalize_pack_name(pack_name)
+    except ValueError:
+        return False
+    return (config.DEFAULT_PROTECTED_DIRS_DIR / f"{clean}.conf").is_file()
+
+
+def parse_protected_pack_patterns(text: str) -> list[str]:
+    """Parse folder names or glob patterns from a single protected-dirs pack file (ignoring # comments)."""
+    patterns: list[str] = []
     for line_no, raw_line in enumerate((text or "").splitlines(), start=1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith("[") and line.endswith("]"):
-            m = config.SECTION_HEADER_RE.match(line)
-            if not m:
-                raise ValueError(
-                    f"Line {line_no}: invalid section header {line!r} (use [letters-digits._-])."
-                )
-            sec_name = m.group(1).strip().lower()
-            current_section = sec_name
-            if sec_name not in sections_map:
-                sections_order.append(sec_name)
-                sections_map[sec_name] = []
-            continue
-
         pat = line.strip("/")
         if not pat:
             continue
@@ -385,78 +315,211 @@ def parse_protected_dirs_sections(text: str) -> dict:
             raise ValueError(
                 f"Line {line_no}: invalid folder pattern {pat!r} (expected a folder name or glob like 'android*')."
             )
-        sec = current_section or "default"
-        if sec not in sections_map:
-            sections_order.append(sec)
-            sections_map[sec] = []
-        if pat not in sections_map[sec]:
-            sections_map[sec].append(pat)
-
-    sections = [{"name": s, "patterns": sections_map[s]} for s in sections_order]
-    flat_patterns: list[str] = []
-    for sec in sections:
-        for pat in sec["patterns"]:
-            if pat not in flat_patterns:
-                flat_patterns.append(pat)
-    return {"sections": sections, "patterns": flat_patterns}
+        if pat not in patterns:
+            patterns.append(pat)
+    return patterns
 
 
-def _default_protected_dirs_text() -> str:
-    """Read the bundled default protection packs template from src/defaults/protected-dirs.default.txt."""
-    if config.DEFAULT_PROTECTED_DIRS_FILE.is_file():
-        return config.DEFAULT_PROTECTED_DIRS_FILE.read_text(encoding="utf-8", errors="replace")
-    return ""
+def _migrate_legacy_protected_dirs_file() -> bool:
+    """Migrate a pre-v0.9.5 monolithic /data/protected-dirs.txt into per-pack /data/protected-dirs/*.conf files."""
+    legacy = config.LEGACY_PROTECTED_DIRS_FILE
+    manifest = config.PROTECTED_DIRS_DIR / fs.SEED_MANIFEST_NAME
+    if not legacy.is_file() or manifest.is_file():
+        return False
+
+    try:
+        raw_text = legacy.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if not raw_text.strip():
+        return False
+
+    # Split legacy [section] blocks while preserving comments attached to each section
+    sections: dict[str, list[str]] = {}
+    current = "default"
+    for raw_line in raw_text.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            m = config.SECTION_HEADER_RE.match(stripped)
+            if m:
+                current = m.group(1).strip().lower()
+                sections.setdefault(current, [])
+                continue
+        if current in sections or (stripped and not stripped.startswith("#")):
+            sections.setdefault(current, []).append(raw_line)
+
+    if not sections:
+        return False
+
+    config.PROTECTED_DIRS_DIR.mkdir(parents=True, exist_ok=True)
+    migrated: list[str] = []
+    for sec_name, lines in sections.items():
+        try:
+            clean = _normalize_pack_name(sec_name)
+        except ValueError:
+            continue
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if not lines:
+            continue
+        header = f"# Protected Folder Pack: {clean} (migrated from protected-dirs.txt)\n"
+        body = header + "\n".join(lines) + "\n"
+        dst = config.PROTECTED_DIRS_DIR / f"{clean}.conf"
+        if not dst.exists():
+            fs.write_atomic_text(dst, body)
+            migrated.append(dst.name)
+
+    # Mark all current bundled defaults as seeded so any pack the user previously deleted stays deleted
+    bundled_names = {p.name for p in config.DEFAULT_PROTECTED_DIRS_DIR.glob("*.conf") if p.is_file()}
+    fs.write_seeded_names(config.PROTECTED_DIRS_DIR, bundled_names | set(migrated))
+    logging_store.append_log(
+        "mapping",
+        "INFO",
+        f"Migrated legacy '{legacy}' into {len(migrated)} pack file(s) under '{config.PROTECTED_DIRS_DIR}'",
+    )
+    return True
+
+
+def ensure_protected_dirs_seeded() -> list[str]:
+    """Ensure /data/protected-dirs/ is populated via legacy migration or one-time default seeding."""
+    try:
+        if _migrate_legacy_protected_dirs_file():
+            return []
+        copied = fs.seed_directory_from_defaults(
+            config.DEFAULT_PROTECTED_DIRS_DIR,
+            config.PROTECTED_DIRS_DIR,
+            ".conf",
+        )
+    except OSError:
+        return []
+    if copied:
+        logging_store.append_log(
+            "mapping",
+            "INFO",
+            f"Seeded {len(copied)} default protected folder pack(s) into {config.PROTECTED_DIRS_DIR}: {', '.join(copied)}",
+        )
+    return copied
 
 
 def read_protected_dirs() -> dict:
-    """Read /data/protected-dirs.txt, auto-seeding from bundled defaults if missing or empty."""
-    text = (
-        config.PROTECTED_DIRS_FILE.read_text(encoding="utf-8", errors="replace")
-        if config.PROTECTED_DIRS_FILE.is_file()
-        else ""
-    )
+    """Read all per-pack files from /data/protected-dirs/*.conf into structured section payloads."""
+    ensure_protected_dirs_seeded()
+    config.PROTECTED_DIRS_DIR.mkdir(parents=True, exist_ok=True)
+    sections: list[dict] = []
+    flat_patterns: list[str] = []
 
-    if not text.strip():
-        default_text = _default_protected_dirs_text()
-        if default_text.strip():
-            text = default_text
-            try:
-                fs.write_atomic_text(config.PROTECTED_DIRS_FILE, text)
-                logging_store.append_log("mapping", "INFO", f"Auto-seeded '{config.PROTECTED_DIRS_FILE}' from bundled defaults")
-            except OSError:
-                pass
-        else:
-            return {
-                "name": config.PROTECTED_DIRS_FILE.name,
-                "exists": False,
-                "content": "",
-                "sections": [],
-                "patterns": [],
-            }
+    for pack_file in sorted(config.PROTECTED_DIRS_DIR.glob("*.conf")):
+        if not pack_file.is_file():
+            continue
+        pack_name = pack_file.stem.strip().lower()
+        text = pack_file.read_text(encoding="utf-8", errors="replace")
+        try:
+            pats = parse_protected_pack_patterns(text)
+        except ValueError:
+            pats = []
+        sections.append({
+            "name": pack_name,
+            "filename": pack_file.name,
+            "content": text,
+            "patterns": pats,
+            "has_default": has_default_protected_pack(pack_name),
+        })
+        for pat in pats:
+            if pat not in flat_patterns:
+                flat_patterns.append(pat)
 
-    try:
-        parsed = parse_protected_dirs_sections(text)
-    except ValueError:
-        parsed = {"sections": [], "patterns": []}
     return {
-        "name": config.PROTECTED_DIRS_FILE.name,
-        "exists": True,
-        "content": text,
-        "sections": parsed["sections"],
-        "patterns": parsed["patterns"],
+        "dir": str(config.PROTECTED_DIRS_DIR),
+        "exists": bool(sections),
+        "sections": sections,
+        "patterns": flat_patterns,
     }
 
 
-def reset_protected_dirs_to_defaults() -> dict:
-    """Reset /data/protected-dirs.txt to the bundled predefined packs."""
-    default_text = _default_protected_dirs_text()
-    if not default_text.strip():
-        raise FileNotFoundError(f"Default template not found: {config.DEFAULT_PROTECTED_DIRS_FILE}")
-    return save_protected_dirs(default_text)
+def save_protected_pack(name: str, content: str) -> dict:
+    """Validate and atomically save a single protected folder pack under /data/protected-dirs/<name>.conf."""
+    config.PROTECTED_DIRS_DIR.mkdir(parents=True, exist_ok=True)
+    writable, reason = fs.is_dir_writable(config.PROTECTED_DIRS_DIR)
+    if not writable:
+        raise PermissionError(f"{config.PROTECTED_DIRS_DIR} directory is not writable ({reason}).")
+
+    clean = _normalize_pack_name(name)
+    pats = parse_protected_pack_patterns(content or "")
+    text = (content or "").replace("\r\n", "\n")
+    if text and not text.endswith("\n"):
+        text += "\n"
+    dst = config.PROTECTED_DIRS_DIR / f"{clean}.conf"
+    fs.write_atomic_text(dst, text)
+    logging_store.append_log("mapping", "INFO", f"Saved protected pack '{dst.name}' ({len(pats)} patterns)")
+    return {
+        "pack": {
+            "name": clean,
+            "filename": dst.name,
+            "content": text,
+            "patterns": pats,
+            "has_default": has_default_protected_pack(clean),
+        },
+        "protected_dirs": read_protected_dirs(),
+    }
+
+
+def reset_protected_pack_to_default(name: str) -> dict:
+    """Restore a single bundled protected pack from src/defaults/protected-dirs/<name>.conf."""
+    clean = _normalize_pack_name(name)
+    src = config.DEFAULT_PROTECTED_DIRS_DIR / f"{clean}.conf"
+    if not src.is_file():
+        raise FileNotFoundError(f"No bundled default protected pack exists for '{clean}'.")
+    content = src.read_text(encoding="utf-8", errors="replace")
+    res = save_protected_pack(clean, content)
+    seeded = fs.read_seeded_names(config.PROTECTED_DIRS_DIR)
+    if src.name not in seeded:
+        seeded.add(src.name)
+        fs.write_seeded_names(config.PROTECTED_DIRS_DIR, seeded)
+    return res
+
+
+def restore_missing_default_protected_packs() -> dict:
+    """Re-copy any missing bundled protected packs without overwriting existing user-edited packs."""
+    config.PROTECTED_DIRS_DIR.mkdir(parents=True, exist_ok=True)
+    writable, reason = fs.is_dir_writable(config.PROTECTED_DIRS_DIR)
+    if not writable:
+        raise PermissionError(f"{config.PROTECTED_DIRS_DIR} directory is not writable ({reason}).")
+    restored = fs.restore_missing_defaults(
+        config.DEFAULT_PROTECTED_DIRS_DIR,
+        config.PROTECTED_DIRS_DIR,
+        ".conf",
+    )
+    if restored:
+        logging_store.append_log(
+            "mapping",
+            "INFO",
+            f"Restored {len(restored)} missing protected folder pack(s): {', '.join(restored)}",
+        )
+    return {"restored": restored, "count": len(restored), "protected_dirs": read_protected_dirs()}
+
+
+def delete_protected_pack(name: str) -> dict:
+    """Delete a single protected pack file from /data/protected-dirs/ (marked seeded so it will not respawn)."""
+    clean = _normalize_pack_name(name)
+    target = config.PROTECTED_DIRS_DIR / f"{clean}.conf"
+    if not target.is_file():
+        raise FileNotFoundError(f"Protected folder pack not found: {target.name}")
+    target.unlink()
+    seeded = fs.read_seeded_names(config.PROTECTED_DIRS_DIR)
+    if has_default_protected_pack(clean) and target.name not in seeded:
+        seeded.add(target.name)
+        try:
+            fs.write_seeded_names(config.PROTECTED_DIRS_DIR, seeded)
+        except OSError:
+            pass
+    logging_store.append_log("mapping", "INFO", f"Deleted protected pack '{target.name}'")
+    return {"deleted": target.name, "protected_dirs": read_protected_dirs()}
 
 
 def load_protected_dir_patterns(excluded_sections: list[str] | set[str] | None = None) -> list[str]:
-    """Return active protected folder patterns, omitting any sections listed in `excluded_sections`."""
+    """Return active protected folder patterns, omitting any pack names listed in `excluded_sections`."""
     excl = {str(s).strip().lower() for s in (excluded_sections or []) if str(s).strip()}
     data = read_protected_dirs()
     active: list[str] = []
@@ -467,31 +530,6 @@ def load_protected_dir_patterns(excluded_sections: list[str] | set[str] | None =
             if pat not in active:
                 active.append(pat)
     return active
-
-
-def save_protected_dirs(content: str) -> dict:
-    """Validate section headers and glob patterns, then atomically save /data/protected-dirs.txt."""
-    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    writable, reason = fs.is_dir_writable(config.DATA_DIR)
-    if not writable:
-        raise PermissionError(f"{config.DATA_DIR} directory is not writable ({reason}).")
-    parsed = parse_protected_dirs_sections(content or "")
-    text = (content or "").replace("\r\n", "\n")
-    if text and not text.endswith("\n"):
-        text += "\n"
-    fs.write_atomic_text(config.PROTECTED_DIRS_FILE, text)
-    logging_store.append_log(
-        "mapping",
-        "INFO",
-        f"Saved '{config.PROTECTED_DIRS_FILE}' ({len(parsed['sections'])} sections, {len(parsed['patterns'])} patterns)",
-    )
-    return {
-        "name": config.PROTECTED_DIRS_FILE.name,
-        "exists": True,
-        "content": text,
-        "sections": parsed["sections"],
-        "patterns": parsed["patterns"],
-    }
 
 
 def is_user_protected_dir(dirname: str, patterns: list[str]) -> bool:

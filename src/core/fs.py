@@ -10,6 +10,7 @@ License          : GNU GPL v3.0 or later (see LICENSE)
 import contextlib
 import errno
 import hashlib
+import json
 import os
 import threading
 from pathlib import Path
@@ -25,6 +26,7 @@ class HardlinkUnavailableError(RuntimeError):
     """Raised when pre-flight verification proves os.link() cannot work between Master and Projections."""
 
     def __init__(self, message: str, diagnostic: dict):
+        """Store the human-readable error message alongside the structured hardlink diagnostic."""
         super().__init__(message)
         self.diagnostic = diagnostic
 
@@ -77,6 +79,8 @@ def scan_temp_files() -> list[Path]:
         config.PRESETS_DIR,
         config.DATA_DIR,
         config.MAPPINGS_DIR,
+        config.PROTECTED_DIRS_DIR,
+        config.DEPLOY_TEMPLATES_DIR,
         config.PROJECTIONS_DIR,
         config.BIOS_PROJECTIONS_DIR,
     ]
@@ -132,6 +136,106 @@ def write_atomic_bytes(path: Path, data: bytes) -> None:
     tmp = path.parent / f".{path.name}.tmp"
     tmp.write_bytes(data)
     os.replace(tmp, path)
+
+
+# ---------- Update-Safe One-Time Seeding (.seeded.json) ----------
+
+SEED_MANIFEST_NAME = ".seeded.json"
+
+
+def read_seeded_names(target_dir: Path) -> set[str]:
+    """Read the set of bundled default filenames already seeded into `target_dir`."""
+    mp = target_dir / SEED_MANIFEST_NAME
+    if not mp.is_file():
+        return set()
+    try:
+        data = json.loads(mp.read_text(encoding="utf-8", errors="replace"))
+        if isinstance(data, dict) and isinstance(data.get("seeded"), list):
+            return {str(x).strip() for x in data["seeded"] if str(x).strip()}
+    except Exception:
+        pass
+    return set()
+
+
+def write_seeded_names(target_dir: Path, names: set[str]) -> None:
+    """Atomically persist the `.seeded.json` manifest inside `target_dir`."""
+    payload = {
+        "schema_version": 1,
+        "seeded": sorted(n for n in names if n),
+    }
+    write_atomic_text(
+        target_dir / SEED_MANIFEST_NAME,
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+    )
+
+
+def seed_directory_from_defaults(
+    defaults_dir: Path,
+    target_dir: Path,
+    suffix: str,
+) -> list[str]:
+    """Copy unseen bundled defaults matching `suffix` into `target_dir` once.
+
+    Guarantees update safety across `git pull`:
+      - Existing user-edited files are never overwritten.
+      - User-deleted or renamed files remain recorded in `.seeded.json` and are never resurrected.
+      - Brand-new bundled defaults added in future releases are copied once automatically.
+      - Documentation files such as README.md are ignored because `suffix` filters strictly.
+    """
+    if not defaults_dir.is_dir():
+        return []
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    seeded = read_seeded_names(target_dir)
+    manifest_existed = (target_dir / SEED_MANIFEST_NAME).is_file()
+    existing_names = {p.name for p in target_dir.glob(f"*{suffix}") if p.is_file()}
+
+    copied: list[str] = []
+    changed = not manifest_existed
+
+    for src in sorted(defaults_dir.glob(f"*{suffix}")):
+        if not src.is_file():
+            continue
+        name = src.name
+        if name in seeded:
+            continue
+        dst = target_dir / name
+        if name not in existing_names:
+            write_atomic_text(dst, src.read_text(encoding="utf-8", errors="replace"))
+            copied.append(name)
+        seeded.add(name)
+        changed = True
+
+    if changed:
+        write_seeded_names(target_dir, seeded)
+
+    return copied
+
+
+def restore_missing_defaults(
+    defaults_dir: Path,
+    target_dir: Path,
+    suffix: str,
+) -> list[str]:
+    """Copy back only bundled defaults matching `suffix` that are currently absent from `target_dir`."""
+    if not defaults_dir.is_dir():
+        return []
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    seeded = read_seeded_names(target_dir)
+    restored: list[str] = []
+
+    for src in sorted(defaults_dir.glob(f"*{suffix}")):
+        if not src.is_file():
+            continue
+        dst = target_dir / src.name
+        if not dst.exists():
+            write_atomic_text(dst, src.read_text(encoding="utf-8", errors="replace"))
+            restored.append(src.name)
+        seeded.add(src.name)
+
+    write_seeded_names(target_dir, seeded)
+    return restored
 
 
 # ---------- Hardlink Probe, Digest & Directory Cleanup Helpers ----------

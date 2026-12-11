@@ -385,7 +385,333 @@ def write_rom_inventory_tsv(target_dir: Path) -> dict:
     return {"path": str(tsv_path), "filename": tsv_path.name, "count": len(rows)}
 
 
-# ---------- ROM Projection Engine ----------
+# ---------- ROM Projection Pipeline Helpers ----------
+
+def _index_rom_collections(
+    rom_items: list[dict], collections: list[dict]
+) -> tuple[dict[int, set[str]], dict[str, set[str]], dict[tuple[str, str], dict], dict[tuple[str, str], dict]]:
+    """Build fast lookup tables linking RomM IDs and arcade `.zip` filenames to collection refs."""
+    rom_colls: dict[int, set[str]] = {}
+    for col in collections:
+        for rid in col.get("rom_ids", set()):
+            rom_colls.setdefault(rid, set()).add(col["ref"])
+
+    # Index arcade ROMs by filename so collections can optionally propagate across FBNeo/FBA/MAME
+    arcade_name_colls: dict[str, set[str]] = {}
+    arcade_rom_by_path: dict[tuple[str, str], dict] = {}
+    arcade_rom_by_plat_name: dict[tuple[str, str], dict] = {}
+    for r in rom_items:
+        pslug = r.get("platform_slug") or ""
+        if pslug in config.ARCADE_PLATFORMS_SET:
+            fname = r.get("fs_name") or ""
+            if fname:
+                arcade_name_colls.setdefault(fname, set()).update(rom_colls.get(r["id"], set()))
+                arcade_rom_by_path[(catalog.norm_fs_rel(r.get("fs_path") or ""), fname)] = r
+                arcade_rom_by_plat_name[(pslug, fname)] = r
+
+    return rom_colls, arcade_name_colls, arcade_rom_by_path, arcade_rom_by_plat_name
+
+
+def _plan_standard_roms(
+    rom_items: list[dict],
+    plat_cfg: dict,
+    blocks: list[dict],
+    mapping: dict[str, str],
+    rom_colls: dict[int, set[str]],
+    protected_patterns: list[str],
+    md_cfg: tuple[str, str, bool],
+    desired: dict[str, dict],
+) -> tuple[list[str], set[str], list[str], list[str]]:
+    """Evaluate Step A + Step B (DNF) for non-arcade platforms and populate `desired` with hardlinks/.m3u."""
+    multidisc_mode, multidisc_subdir, multidisc_suffix = md_cfg
+    missing_on_disk: list[str] = []
+    unmapped_platforms: set[str] = set()
+    collisions: list[str] = []
+    protected_skipped: list[str] = []
+
+    for r in rom_items:
+        pslug = r.get("platform_slug") or ""
+        if not pslug or pslug in config.ARCADE_PLATFORMS_SET:
+            continue
+        in_a = catalog.platform_in_step_a(pslug, plat_cfg)
+        if not evaluate_dnf(in_a, rom_colls.get(r["id"], set()), blocks):
+            continue
+        target_sys = mapping.get(pslug)
+        if not target_sys:
+            unmapped_platforms.add(pslug)
+            continue
+        if mappings.is_user_protected_dir(target_sys, protected_patterns):
+            protected_skipped.append(f"{target_sys}/{r.get('fs_name', '')} (protected folder)")
+            continue
+        src = catalog.rom_disk_path(r)
+        if not src.exists():
+            missing_on_disk.append(f"{pslug}/{r.get('fs_name')} ({src})")
+            continue
+        if src.is_dir():
+            add_directory_rom_to_plan(src, target_sys, multidisc_mode, multidisc_subdir, multidisc_suffix, desired)
+        else:
+            rel = f"{target_sys}/{src.name}"
+            if rel in desired:
+                collisions.append(f"Collision on {rel} ({src})")
+            else:
+                desired[rel] = {"kind": "hardlink", "src": src}
+
+    return missing_on_disk, unmapped_platforms, collisions, protected_skipped
+
+
+def _plan_arcade_roms(
+    preset: dict,
+    plat_cfg: dict,
+    blocks: list[dict],
+    mapping: dict[str, str],
+    arcade_cfg: dict,
+    rom_indexes: tuple[dict[int, set[str]], dict[str, set[str]], dict[tuple[str, str], dict], dict[tuple[str, str], dict]],
+    protected_patterns: list[str],
+    desired: dict[str, dict],
+    warnings: list[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """Evaluate Step C arcade sources, resolve homonym priority/overrides, and populate `desired`."""
+    rom_colls, arcade_name_colls, arcade_rom_by_path, arcade_rom_by_plat_name = rom_indexes
+    propagate_colls = bool(arcade_cfg.get("propagate_collections_by_filename", True))
+    homonym_overrides: dict[str, str] = arcade_cfg.get("homonym_overrides", {})
+    arc_plat_cfgs: dict[str, dict] = arcade_cfg.get("platforms", {})
+    has_force_blocks = any(b.get("scope") == "all" and b.get("conditions") for b in blocks)
+
+    all_discovered = catalog.discover_arcade_sources()
+    discovered_sources = {s["id"]: s for s in all_discovered}
+    sources_by_plat: dict[str, list[str]] = {}
+    for s in all_discovered:
+        sources_by_plat.setdefault(s["platform_slug"], []).append(s["id"])
+
+    deduped_homonyms: list[str] = []
+    collisions: list[str] = []
+    protected_skipped: list[str] = []
+
+    for pslug in config.ARCADE_PLATFORMS:
+        in_a = catalog.platform_in_step_a(pslug, plat_cfg)
+        if not in_a and not has_force_blocks:
+            continue
+
+        pcfg = arc_plat_cfgs.get(pslug)
+        if pcfg is not None:
+            source_ids = list(pcfg.get("sources") or [])
+            if not source_ids:
+                if in_a and sources_by_plat.get(pslug):
+                    warnings.append(f"Platform '{pslug}' is selected in Step A, but no source is checked in Step C.")
+                continue
+        else:
+            source_ids = list(sources_by_plat.get(pslug, []))
+            if not source_ids:
+                continue
+
+        dedupe = bool(pcfg.get("dedupe_homonyms", True)) if pcfg else True
+        forced_dir = (pcfg.get("target_dir") or "").strip("/") if pcfg else ""
+        per_dirs = (pcfg.get("per_source_dirs") or {}) if pcfg else {}
+
+        # Collect candidate romsets in source-priority order before applying homonym deduplication
+        candidates_by_file: dict[str, list[tuple[str, Path, dict]]] = {}
+        for sid in source_ids:
+            smeta = discovered_sources.get(sid)
+            if not smeta:
+                warnings.append(f"Arcade source not found on disk: {sid}")
+                continue
+            sroot = Path(smeta["path"])
+            if not sroot.is_dir():
+                continue
+            for f in sorted(sroot.iterdir()):
+                if not f.is_file() or fs.is_junk_file(f):
+                    continue
+                fname = f.name
+                r_obj = (
+                    arcade_rom_by_path.get((smeta["romm_fs_rel"], fname))
+                    or arcade_rom_by_plat_name.get((pslug, fname))
+                )
+                if r_obj is not None:
+                    colls = set(rom_colls.get(r_obj["id"], set()))
+                    if propagate_colls:
+                        colls.update(arcade_name_colls.get(fname, set()))
+                else:
+                    colls = arcade_name_colls.get(fname, set()) if propagate_colls else set()
+                if not evaluate_dnf(in_a, colls, blocks):
+                    continue
+                candidates_by_file.setdefault(fname, []).append((sid, f, smeta))
+
+        for fname, entries in sorted(candidates_by_file.items(), key=lambda x: x[0].lower()):
+            chosen = entries
+            if len(entries) > 1:
+                override_sid = homonym_overrides.get(fname)
+                if override_sid and any(e[0] == override_sid for e in entries):
+                    chosen = [e for e in entries if e[0] == override_sid][:1]
+                    dropped = [e[0] for e in entries if e[0] != override_sid]
+                    deduped_homonyms.append(f"{fname}: forced {override_sid} (ignored {', '.join(dropped)})")
+                elif dedupe:
+                    chosen = entries[:1]
+                    dropped = [e[0] for e in entries[1:]]
+                    deduped_homonyms.append(f"{fname}: kept {entries[0][0]} (ignored {', '.join(dropped)})")
+
+            for sid, fpath, _ in chosen:
+                tdir = (
+                    per_dirs.get(sid)
+                    or forced_dir
+                    or default_arcade_target_dir(pslug, sid, preset["os_mapping"], mapping)
+                )
+                if mappings.is_user_protected_dir(tdir, protected_patterns):
+                    protected_skipped.append(f"{tdir}/{fname} (protected folder)")
+                    continue
+                rel = f"{tdir}/{fname}"
+                if rel in desired:
+                    collisions.append(f"Arcade collision on {rel} ({sid})")
+                else:
+                    desired[rel] = {"kind": "hardlink", "src": fpath}
+
+    return deduped_homonyms, collisions, protected_skipped
+
+
+def _load_rom_manifest(manifest_path: Path, warnings: list[str]) -> set[str]:
+    """Load the set of previously managed relative paths from `.retrobridge-manifest.json`."""
+    if not manifest_path.is_file():
+        return set()
+    try:
+        mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+        return set(mdata.get("files", []))
+    except Exception as exc:
+        warnings.append(f"Unreadable manifest ({manifest_path}): {exc}")
+        return set()
+
+
+def _diff_roms_against_disk(
+    desired: dict[str, dict],
+    target_dir: Path,
+    prev_managed: set[str],
+    protected_patterns: list[str],
+    prune_unmanaged: bool,
+) -> tuple[list[str], list[str], list[str], list[str], list[str], list[str], set[str]]:
+    """Compare desired ROM hardlinks/.m3u against `target_dir` and classify adds, updates, deletes, and unmanaged files."""
+    adds: list[str] = []
+    updates: list[str] = []
+    unchanged: list[str] = []
+    protected_skipped: list[str] = []
+
+    for rel, spec in sorted(desired.items()):
+        dst = target_dir / rel
+        if spec["kind"] == "hardlink":
+            if not dst.exists():
+                adds.append(rel)
+            elif fs.same_inode(spec["src"], dst):
+                unchanged.append(rel)
+            else:
+                updates.append(rel)
+        else:
+            if not dst.exists():
+                adds.append(rel)
+            else:
+                try:
+                    if dst.read_bytes() == spec["content"]:
+                        unchanged.append(rel)
+                    else:
+                        updates.append(rel)
+                except OSError:
+                    updates.append(rel)
+
+    # Schedule removal of previously managed files that are no longer desired (skipping protected packs)
+    deletes: list[str] = []
+    for rel in sorted(prev_managed - set(desired.keys())):
+        if mappings.path_hits_protected_dir(rel, protected_patterns):
+            protected_skipped.append(f"{rel} (kept by protected-dirs)")
+            continue
+        if (target_dir / rel).exists() or (target_dir / rel).is_symlink():
+            deletes.append(rel)
+
+    unmanaged_files: list[str] = []
+    managed_sys_dirs = {Path(rel).parts[0] for rel in desired} | {Path(rel).parts[0] for rel in prev_managed}
+    managed_sys_dirs = {d for d in managed_sys_dirs if not mappings.is_user_protected_dir(d, protected_patterns)}
+
+    if target_dir.is_dir():
+        for sys_name in sorted(managed_sys_dirs):
+            sdir = target_dir / sys_name
+            if not sdir.is_dir():
+                continue
+            for existing in sorted(sdir.rglob("*")):
+                if not existing.is_file() and not existing.is_symlink():
+                    continue
+                rel = existing.relative_to(target_dir).as_posix()
+                if (
+                    existing.name in config.PROTECTED_NAMES
+                    or any(p in config.PROTECTED_DIRS for p in Path(rel).parts)
+                    or mappings.path_hits_protected_dir(rel, protected_patterns)
+                ):
+                    continue
+                if rel in desired or rel in prev_managed:
+                    continue
+                (deletes if prune_unmanaged else unmanaged_files).append(rel)
+
+    return adds, updates, unchanged, deletes, unmanaged_files, protected_skipped, managed_sys_dirs
+
+
+def _apply_rom_changes(
+    desired: dict[str, dict],
+    target_dir: Path,
+    adds: list[str],
+    updates: list[str],
+    deletes: list[str],
+    managed_sys_dirs: set[str],
+    p_diff_end: int,
+    progress_cb: Callable | None,
+    lang: str,
+    cancel_check: Callable[[], bool] | None,
+) -> tuple[list[str], bool]:
+    """Write zero-copy hardlinks and `.m3u` playlists, unlink obsolete files, and prune empty system dirs."""
+    errors: list[str] = []
+    cancelled = False
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    write_list = adds + updates
+    total_ops = len(write_list) + len(deletes)
+    done_ops = 0
+    step_every = max(1, total_ops // 40)
+    fs.emit_progress(progress_cb, p_diff_end, i18n.t(lang, "rom_applying_init", total=total_ops))
+
+    for rel in write_list:
+        if cancel_check and cancel_check():
+            cancelled = True
+            break
+        spec = desired[rel]
+        dst = target_dir / rel
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if dst.exists() or dst.is_symlink():
+                dst.unlink()
+            if spec["kind"] == "hardlink":
+                os.link(spec["src"], dst)
+            elif spec["kind"] == "m3u":
+                dst.write_bytes(spec["content"])
+        except Exception as exc:
+            errors.append(f"Write {rel}: {exc}")
+        done_ops += 1
+        if done_ops == total_ops or (done_ops % step_every == 0):
+            pct = p_diff_end + int((done_ops / max(1, total_ops)) * (93 - p_diff_end))
+            fs.emit_progress(progress_cb, pct, i18n.t(lang, "rom_writing_links", done=done_ops, total=total_ops))
+
+    for rel in deletes:
+        if cancel_check and cancel_check():
+            cancelled = True
+            break
+        dst = target_dir / rel
+        try:
+            if dst.exists() or dst.is_symlink():
+                dst.unlink()
+        except Exception as exc:
+            errors.append(f"Delete {rel}: {exc}")
+        done_ops += 1
+        if done_ops == total_ops or (done_ops % step_every == 0):
+            pct = p_diff_end + int((done_ops / max(1, total_ops)) * (93 - p_diff_end))
+            fs.emit_progress(progress_cb, pct, i18n.t(lang, "rom_cleaning", done=done_ops, total=total_ops))
+
+    fs.prune_empty_dirs(target_dir, subdirs=managed_sys_dirs)
+    return errors, cancelled
+
+
+# ---------- Public ROM Projection Orchestrator ----------
 
 def project_rom_preset(
     preset: dict,
@@ -394,8 +720,9 @@ def project_rom_preset(
     lang: str = "en",
     cancel_check: Callable[[], bool] | None = None,
 ) -> dict:
-    """Compute and optionally apply (hardlinks + .m3u + manifest + TSV) a ROM projection preset."""
+    """Compute and optionally apply (hardlinks + `.m3u` + manifest + TSV) a ROM projection preset."""
     l = i18n.norm_lang(lang)
+    # Fail fast before querying RomM if zero-copy os.link() cannot work between Master and Projections
     fs.ensure_rom_hardlinks_ready()
     target_dir = config.resolve_rom_target_dir(preset["target_subdir"])
 
@@ -409,7 +736,6 @@ def project_rom_preset(
         multidisc_mode = preset["multidisc_mode"]
         multidisc_subdir = preset.get("multidisc_subdir", ".MULTI")
         multidisc_suffix = bool(preset.get("multidisc_subdir_m3u_suffix", True))
-
         excluded_prot_sections = preset.get("excluded_protection_sections") or []
         protected_patterns = mappings.load_protected_dir_patterns(excluded_sections=excluded_prot_sections)
 
@@ -419,6 +745,7 @@ def project_rom_preset(
         p_diff_end = 65 if apply else 96
 
         def _on_rom_page(loaded: int, total: int | None) -> None:
+            """Map paginated RomM ROM fetches onto the initial progress band."""
             if total and total > 0:
                 pct = 5 + int((min(loaded, total) / total) * (p_roms_end - 5))
                 msg = i18n.t(l, "rom_reading_total", loaded=loaded, total=total)
@@ -428,300 +755,47 @@ def project_rom_preset(
             fs.emit_progress(progress_cb, pct, msg)
 
         def _on_coll(idx: int, total: int, name: str) -> None:
+            """Map RomM collection membership fetches onto the second progress band."""
             frac = idx / max(1, total)
             pct = p_roms_end + int(frac * (p_cols_end - p_roms_end))
-            fs.emit_progress(
-                progress_cb,
-                pct,
-                i18n.t(l, "rom_reading_coll_item", idx=idx, total=total, name=name),
-            )
+            fs.emit_progress(progress_cb, pct, i18n.t(l, "rom_reading_coll_item", idx=idx, total=total, name=name))
 
-        roms = romm_client.fetch_all_roms(progress_cb=_on_rom_page)
-        fs.emit_progress(
-            progress_cb,
-            p_roms_end,
-            i18n.t(l, "rom_reading_colls"),
-        )
+        # Stage 1: Fetch catalog + collections from RomM and build lookup indexes
+        rom_items = romm_client.fetch_all_roms(progress_cb=_on_rom_page)
+        fs.emit_progress(progress_cb, p_roms_end, i18n.t(l, "rom_reading_colls"))
         collections, warnings = romm_client.fetch_collections(with_rom_ids=True, progress_cb=_on_coll)
-        fs.emit_progress(
-            progress_cb,
-            p_cols_end,
-            i18n.t(l, "rom_computing_plan", count=len(roms)),
-        )
+        fs.emit_progress(progress_cb, p_cols_end, i18n.t(l, "rom_computing_plan", count=len(rom_items)))
+        rom_indexes = _index_rom_collections(rom_items, collections)
 
-        rom_colls: dict[int, set[str]] = {}
-        for c in collections:
-            for rid in c.get("rom_ids", set()):
-                rom_colls.setdefault(rid, set()).add(c["ref"])
-
-        arcade_name_colls: dict[str, set[str]] = {}
-        arcade_rom_by_path: dict[tuple[str, str], dict] = {}
-        arcade_rom_by_plat_name: dict[tuple[str, str], dict] = {}
-        for r in roms:
-            pslug_r = r.get("platform_slug") or ""
-            if pslug_r in config.ARCADE_PLATFORMS_SET:
-                fname = r.get("fs_name") or ""
-                if fname:
-                    arcade_name_colls.setdefault(fname, set()).update(rom_colls.get(r["id"], set()))
-                    arcade_rom_by_path[(catalog.norm_fs_rel(r.get("fs_path") or ""), fname)] = r
-                    arcade_rom_by_plat_name[(pslug_r, fname)] = r
-
-        propagate_colls = bool(arcade_cfg.get("propagate_collections_by_filename", True))
-        homonym_overrides: dict[str, str] = arcade_cfg.get("homonym_overrides", {})
-        all_discovered = catalog.discover_arcade_sources()
-        discovered_sources = {s["id"]: s for s in all_discovered}
-        sources_by_plat: dict[str, list[str]] = {}
-        for s in all_discovered:
-            sources_by_plat.setdefault(s["platform_slug"], []).append(s["id"])
-
+        # Stage 2: Build the desired target tree (standard consoles + arcade sources)
         desired: dict[str, dict] = {}
-        missing_on_disk: list[str] = []
-        unmapped_platforms: set[str] = set()
-        deduped_homonyms: list[str] = []
-        collisions: list[str] = []
-        protected_skipped: list[str] = []
-
-        # 1. Standard (non-arcade) platforms: evaluate Step A + Step B (DNF) and map via roms-*.tsv
-        for r in roms:
-            pslug = r.get("platform_slug") or ""
-            if not pslug or pslug in config.ARCADE_PLATFORMS_SET:
-                continue
-            in_a = catalog.platform_in_step_a(pslug, plat_cfg)
-            if not evaluate_dnf(in_a, rom_colls.get(r["id"], set()), blocks):
-                continue
-            target_sys = mapping.get(pslug)
-            if not target_sys:
-                unmapped_platforms.add(pslug)
-                continue
-            if mappings.is_user_protected_dir(target_sys, protected_patterns):
-                protected_skipped.append(f"{target_sys}/{r.get('fs_name', '')} (protected folder)")
-                continue
-            src = catalog.rom_disk_path(r)
-            if not src.exists():
-                missing_on_disk.append(f"{pslug}/{r.get('fs_name')} ({src})")
-                continue
-            if src.is_dir():
-                add_directory_rom_to_plan(src, target_sys, multidisc_mode, multidisc_subdir, multidisc_suffix, desired)
-            else:
-                rel = f"{target_sys}/{src.name}"
-                if rel in desired:
-                    collisions.append(f"Collision on {rel} ({src})")
-                else:
-                    desired[rel] = {"kind": "hardlink", "src": src}
-
-        # 2. Arcade platforms (RomM 5.5.2+): inspect selected subfolders under fbneo/fba/mame/neogeomvs,
-        #    resolve collection membership (with optional filename propagation), deduplicate homonyms,
-        #    and route each subfolder to its dedicated console directory (cps1, neogeo, fbneo, etc.)
-        arc_plat_cfgs: dict[str, dict] = arcade_cfg.get("platforms", {})
-        has_force_blocks = any(b.get("scope") == "all" and b.get("conditions") for b in blocks)
-
-        for pslug in config.ARCADE_PLATFORMS:
-            in_a = catalog.platform_in_step_a(pslug, plat_cfg)
-            if not in_a and not has_force_blocks:
-                continue
-
-            pcfg = arc_plat_cfgs.get(pslug)
-            if pcfg is not None:
-                source_ids = list(pcfg.get("sources") or [])
-                if not source_ids:
-                    if in_a and sources_by_plat.get(pslug):
-                        warnings.append(f"Platform '{pslug}' is selected in Step A, but no source is checked in Step C.")
-                    continue
-            else:
-                source_ids = list(sources_by_plat.get(pslug, []))
-                if not source_ids:
-                    continue
-
-            dedupe = bool(pcfg.get("dedupe_homonyms", True)) if pcfg else True
-            forced_dir = (pcfg.get("target_dir") or "").strip("/") if pcfg else ""
-            per_dirs = (pcfg.get("per_source_dirs") or {}) if pcfg else {}
-
-            candidates_by_file: dict[str, list[tuple[str, Path, dict]]] = {}
-            for sid in source_ids:
-                smeta = discovered_sources.get(sid)
-                if not smeta:
-                    warnings.append(f"Arcade source not found on disk: {sid}")
-                    continue
-                sroot = Path(smeta["path"])
-                if not sroot.is_dir():
-                    continue
-                for f in sorted(sroot.iterdir()):
-                    if not f.is_file() or fs.is_junk_file(f):
-                        continue
-                    fname = f.name
-                    r_obj = (
-                        arcade_rom_by_path.get((smeta["romm_fs_rel"], fname))
-                        or arcade_rom_by_plat_name.get((pslug, fname))
-                    )
-                    if r_obj is not None:
-                        colls = set(rom_colls.get(r_obj["id"], set()))
-                        if propagate_colls:
-                            colls.update(arcade_name_colls.get(fname, set()))
-                    else:
-                        colls = arcade_name_colls.get(fname, set()) if propagate_colls else set()
-                    if not evaluate_dnf(in_a, colls, blocks):
-                        continue
-                    candidates_by_file.setdefault(fname, []).append((sid, f, smeta))
-
-            for fname, entries in sorted(candidates_by_file.items(), key=lambda x: x[0].lower()):
-                chosen = entries
-                if len(entries) > 1:
-                    override_sid = homonym_overrides.get(fname)
-                    if override_sid and any(e[0] == override_sid for e in entries):
-                        chosen = [e for e in entries if e[0] == override_sid][:1]
-                        dropped = [e[0] for e in entries if e[0] != override_sid]
-                        deduped_homonyms.append(f"{fname}: forced {override_sid} (ignored {', '.join(dropped)})")
-                    elif dedupe:
-                        chosen = entries[:1]
-                        dropped = [e[0] for e in entries[1:]]
-                        deduped_homonyms.append(f"{fname}: kept {entries[0][0]} (ignored {', '.join(dropped)})")
-
-                for sid, fpath, _ in chosen:
-                    tdir = (
-                        per_dirs.get(sid)
-                        or forced_dir
-                        or default_arcade_target_dir(pslug, sid, preset["os_mapping"], mapping)
-                    )
-                    if mappings.is_user_protected_dir(tdir, protected_patterns):
-                        protected_skipped.append(f"{tdir}/{fname} (protected folder)")
-                        continue
-                    rel = f"{tdir}/{fname}"
-                    if rel in desired:
-                        collisions.append(f"Arcade collision on {rel} ({sid})")
-                    else:
-                        desired[rel] = {"kind": "hardlink", "src": fpath}
-
-        # 3. Diff desired plan against on-disk projection and .retrobridge-manifest.json.
-        #    Only previously managed files (or unmanaged files when prune_unmanaged_roms is enabled)
-        #    are scheduled for deletion; protected-dirs.txt patterns are never touched.
-        fs.emit_progress(
-            progress_cb,
-            p_plan_end,
-            i18n.t(l, "rom_comparing", count=len(desired)),
+        missing_on_disk, unmapped_platforms, std_collisions, std_protected = _plan_standard_roms(
+            rom_items, plat_cfg, blocks, mapping, rom_indexes[0], protected_patterns,
+            (multidisc_mode, multidisc_subdir, multidisc_suffix), desired,
         )
+        deduped_homonyms, arc_collisions, arc_protected = _plan_arcade_roms(
+            preset, plat_cfg, blocks, mapping, arcade_cfg, rom_indexes, protected_patterns, desired, warnings,
+        )
+        collisions = std_collisions + arc_collisions
+        protected_skipped = std_protected + arc_protected
+
+        # Stage 3: Diff desired plan against on-disk projection and manifest
+        fs.emit_progress(progress_cb, p_plan_end, i18n.t(l, "rom_comparing", count=len(desired)))
         manifest_path = target_dir / config.ROM_MANIFEST_NAME
-        prev_managed: set[str] = set()
-        if manifest_path.is_file():
-            try:
-                mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
-                prev_managed = set(mdata.get("files", []))
-            except Exception as exc:
-                warnings.append(f"Unreadable manifest ({manifest_path}): {exc}")
+        prev_managed = _load_rom_manifest(manifest_path, warnings)
+        adds, updates, unchanged, deletes, unmanaged_files, diff_protected, managed_sys_dirs = _diff_roms_against_disk(
+            desired, target_dir, prev_managed, protected_patterns, bool(preset.get("prune_unmanaged_roms", False))
+        )
+        protected_skipped.extend(diff_protected)
 
-        adds, updates, unchanged = [], [], []
-        for rel, spec in sorted(desired.items()):
-            dst = target_dir / rel
-            if spec["kind"] == "hardlink":
-                if not dst.exists():
-                    adds.append(rel)
-                elif fs.same_inode(spec["src"], dst):
-                    unchanged.append(rel)
-                else:
-                    updates.append(rel)
-            else:
-                if not dst.exists():
-                    adds.append(rel)
-                else:
-                    try:
-                        if dst.read_bytes() == spec["content"]:
-                            unchanged.append(rel)
-                        else:
-                            updates.append(rel)
-                    except OSError:
-                        updates.append(rel)
-
-        deletes: list[str] = []
-        for rel in sorted(prev_managed - set(desired.keys())):
-            if mappings.path_hits_protected_dir(rel, protected_patterns):
-                protected_skipped.append(f"{rel} (kept by protected-dirs.txt)")
-                continue
-            if (target_dir / rel).exists() or (target_dir / rel).is_symlink():
-                deletes.append(rel)
-
-        unmanaged_files: list[str] = []
-        managed_sys_dirs = {Path(rel).parts[0] for rel in desired} | {Path(rel).parts[0] for rel in prev_managed}
-        managed_sys_dirs = {d for d in managed_sys_dirs if not mappings.is_user_protected_dir(d, protected_patterns)}
-        prune_unmanaged = bool(preset.get("prune_unmanaged_roms", False))
-
-        if target_dir.is_dir():
-            for sys_name in sorted(managed_sys_dirs):
-                sdir = target_dir / sys_name
-                if not sdir.is_dir():
-                    continue
-                for existing in sorted(sdir.rglob("*")):
-                    if not existing.is_file() and not existing.is_symlink():
-                        continue
-                    rel = existing.relative_to(target_dir).as_posix()
-                    if (
-                        existing.name in config.PROTECTED_NAMES
-                        or any(p in config.PROTECTED_DIRS for p in Path(rel).parts)
-                        or mappings.path_hits_protected_dir(rel, protected_patterns)
-                    ):
-                        continue
-                    if rel in desired or rel in prev_managed:
-                        continue
-                    (deletes if prune_unmanaged else unmanaged_files).append(rel)
-
+        # Stage 4: Apply filesystem operations and persist manifest + <Target>.tsv when apply=True
         cancelled = bool(cancel_check and cancel_check())
         errors: list[str] = []
         inventory_info = None
         if apply and not cancelled:
-            target_dir.mkdir(parents=True, exist_ok=True)
-            write_list = adds + updates
-            total_ops = len(write_list) + len(deletes)
-            done_ops = 0
-            step_every = max(1, total_ops // 40)
-            fs.emit_progress(
-                progress_cb,
-                p_diff_end,
-                i18n.t(l, "rom_applying_init", total=total_ops),
+            errors, cancelled = _apply_rom_changes(
+                desired, target_dir, adds, updates, deletes, managed_sys_dirs, p_diff_end, progress_cb, l, cancel_check
             )
-            for rel in write_list:
-                if cancel_check and cancel_check():
-                    cancelled = True
-                    break
-                spec = desired[rel]
-                dst = target_dir / rel
-                try:
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    if dst.exists() or dst.is_symlink():
-                        dst.unlink()
-                    if spec["kind"] == "hardlink":
-                        os.link(spec["src"], dst)
-                    elif spec["kind"] == "m3u":
-                        dst.write_bytes(spec["content"])
-                except Exception as exc:
-                    errors.append(f"Write {rel}: {exc}")
-                done_ops += 1
-                if done_ops == total_ops or (done_ops % step_every == 0):
-                    pct = p_diff_end + int((done_ops / max(1, total_ops)) * (93 - p_diff_end))
-                    fs.emit_progress(
-                        progress_cb,
-                        pct,
-                        i18n.t(l, "rom_writing_links", done=done_ops, total=total_ops),
-                    )
-
-            for rel in deletes:
-                if cancel_check and cancel_check():
-                    cancelled = True
-                    break
-                dst = target_dir / rel
-                try:
-                    if dst.exists() or dst.is_symlink():
-                        dst.unlink()
-                except Exception as exc:
-                    errors.append(f"Delete {rel}: {exc}")
-                done_ops += 1
-                if done_ops == total_ops or (done_ops % step_every == 0):
-                    pct = p_diff_end + int((done_ops / max(1, total_ops)) * (93 - p_diff_end))
-                    fs.emit_progress(
-                        progress_cb,
-                        pct,
-                        i18n.t(l, "rom_cleaning", done=done_ops, total=total_ops),
-                    )
-
-            fs.prune_empty_dirs(target_dir, subdirs=managed_sys_dirs)
-
             if not errors and not cancelled:
                 payload = {
                     "kind": "rom",
@@ -733,11 +807,7 @@ def project_rom_preset(
                     "files": sorted(desired.keys()),
                 }
                 fs.write_atomic_text(manifest_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
-                fs.emit_progress(
-                    progress_cb,
-                    95,
-                    i18n.t(l, "rom_inventory", name=target_dir.name),
-                )
+                fs.emit_progress(progress_cb, 95, i18n.t(l, "rom_inventory", name=target_dir.name))
                 try:
                     inventory_info = write_rom_inventory_tsv(target_dir)
                 except Exception as exc:
@@ -748,7 +818,8 @@ def project_rom_preset(
         logging_store.append_log(
             "roms",
             "ERROR" if errors else "INFO",
-            f"[{mode_str}] preset='{preset['id']}' target='{target_dir}' total={len(desired)} +{len(adds)} ~{len(updates)} -{len(deletes)} ={len(unchanged)} errors={len(errors)}",
+            f"[{mode_str}] preset='{preset['id']}' target='{target_dir}' total={len(desired)} "
+            f"+{len(adds)} ~{len(updates)} -{len(deletes)} ={len(unchanged)} errors={len(errors)}",
         )
 
         return {
@@ -811,7 +882,7 @@ def format_report_text(rep: dict, max_items: int = 80, lang: str = "en") -> str:
     if rep.get("missing_on_disk"):
         lines.append(f"ROMs missing on disk: {len(rep['missing_on_disk'])}")
     if s.get("protected_skipped"):
-        lines.append(f"Protected folders preserved (protected-dirs.txt): {s['protected_skipped']}")
+        lines.append(f"Protected folders preserved (/data/protected-dirs): {s['protected_skipped']}")
     if s.get("excluded_by_mapping"):
         lines.append(f"{i18n.t(l, 'rep_sec_excluded_mapping')}: {s['excluded_by_mapping']}")
     inv = rep.get("inventory_tsv")

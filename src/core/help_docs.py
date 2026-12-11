@@ -11,11 +11,11 @@ from core import config, i18n
 
 
 def load_help_markdown(lang: str = "en") -> dict:
-    """Load the localized HELP_<lang>.md document from src/docs/ with English fallback."""
+    """Load the localized HELP-<lang>.md document from src/docs/ with English fallback."""
     l = i18n.norm_lang(lang)
-    help_path = config.DOCS_DIR / f"HELP_{l}.md"
+    help_path = config.DOCS_DIR / f"HELP-{l}.md"
     if not help_path.is_file():
-        help_path = config.DOCS_DIR / "HELP_en.md"
+        help_path = config.DOCS_DIR / "HELP-en.md"
     if not help_path.is_file():
         raise FileNotFoundError(f"Help file not found: {help_path.name}")
     return {

@@ -235,6 +235,7 @@ def resolve_game_title(
         return raw_name
 
     def _alt_from_detail() -> str:
+        """Lazily fetch full ROM metadata (capped per batch) to find a Latin alternative title."""
         alt = _pick_western_alt_name(rom)
         if alt:
             return alt
@@ -291,14 +292,14 @@ def extract_rom_row(
     )
 
 
-def _sort_rom_rows(rows: list[tuple[str, str, str, str]]) -> list[tuple[str, str, str, str]]:
+def sort_rom_rows(rows: list[tuple[str, str, str, str]]) -> list[tuple[str, str, str, str]]:
     """Sort 4-tuple ROM rows deterministically by platform, subfolder, filename, and game title."""
     return sorted(rows, key=lambda r: (r[0].lower(), r[1].lower(), r[2].lower(), r[3].lower()))
 
 
 def format_rom_rows_txt(rows: list[tuple[str, str, str, str]]) -> str:
     """Format sorted ROM rows as clean, quote-free human-readable lines: '[platform/sub] rom | game'."""
-    ordered = _sort_rom_rows(rows)
+    ordered = sort_rom_rows(rows)
     lines: list[str] = []
     for plat, sub, rom_fn, game_title in ordered:
         loc = f"{plat}/{sub}" if sub else plat
@@ -312,7 +313,7 @@ def format_rom_rows_txt(rows: list[tuple[str, str, str, str]]) -> str:
 
 def format_rom_rows_tsv(rows: list[tuple[str, str, str, str]]) -> str:
     """Sort 4-column rows deterministically and format them as a UTF-8 TSV document."""
-    ordered = _sort_rom_rows(rows)
+    ordered = sort_rom_rows(rows)
     lines = ["platform\tsubfolder\trom\tgame"]
     for plat, sub, rom_fn, game_title in ordered:
         lines.append(f"{plat}\t{sub}\t{rom_fn}\t{game_title}")

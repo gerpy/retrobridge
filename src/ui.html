@@ -221,10 +221,10 @@
             <div class="step-head">
               <div class="step-title">
                 <span class="step-badge">D</span>
-                <span id="lblStepDTitle">Protected folder packs (protected-dirs.txt)</span>
+                <span id="lblStepDTitle">Protected folder packs (/data/protected-dirs/)</span>
                 <span id="romProtCounter" class="pill pill-accent">All active</span>
               </div>
-              <button type="button" id="btnEditProtPacks" class="btn-soft btn-sm">Edit protected-dirs.txt</button>
+              <button type="button" id="btnEditProtPacks" class="btn-soft btn-sm">Edit protected folders</button>
             </div>
             <div id="lblStepDHint" class="hint" style="margin-bottom:8px;">
               All protection packs are active by default. Check a pack only if you want to exclude it for this preset.
@@ -491,7 +491,7 @@
             </div>
 
             <div id="deployInheritProtWrap" style="margin-bottom:8px;">
-              <label class="check-line"><input id="deployInheritProt" type="checkbox" checked><span id="lblDeployInheritProt">Inherit protected folders from /data/protected-dirs.txt</span></label>
+              <label class="check-line"><input id="deployInheritProt" type="checkbox" checked><span id="lblDeployInheritProt">Inherit protected folders from /data/protected-dirs/</span></label>
               <div id="deployInheritedPreview" class="excl-preview" style="margin-top:6px;"></div>
             </div>
 
@@ -543,9 +543,12 @@
             <button id="btnNewRomMap" class="btn-primary btn-sm">+ New</button>
           </div>
           <div id="romMappingList" class="sidebar-list"></div>
-          <div class="sidebar-sep">
-            <span class="tab-swatch" style="background:#d97706;"></span>
-            <span id="lblMapProtSidebarTitle">Protected Folders (ROMs)</span>
+          <div class="sidebar-sep" style="justify-content:space-between;">
+            <span style="display:flex; align-items:center; gap:7px;">
+              <span class="tab-swatch" style="background:#d97706;"></span>
+              <span id="lblMapProtSidebarTitle">Protected Folders (ROMs)</span>
+            </span>
+            <button id="btnNewProtPack" class="btn-primary btn-sm">+ New</button>
           </div>
           <div id="protectedDirsSidebar" class="sidebar-list"></div>
         </div>
@@ -613,6 +616,14 @@
         </div>
 
         <div id="protectedDirsBody" style="display:none;">
+          <div class="grid-2" style="margin-bottom:10px;">
+            <label class="field"><span id="lblProtFilename">Protected pack filename (.conf)</span>
+              <div class="input-prefix-group">
+                <input type="text" id="protPackName" placeholder="custom">
+                <span class="input-prefix-tag input-suffix-tag">.conf</span>
+              </div>
+            </label>
+          </div>
           <textarea id="protectedDirsText" rows="16" style="font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.5;"></textarea>
         </div>
       </div>
@@ -1418,7 +1429,7 @@
       <div class="card-head">
         <div>
           <h2 id="lblHelpTitle">User Guide &amp; Help</h2>
-          <div class="hint"><span id="lblHelpSubtitle">Documentation file:</span> <code id="helpFilename">HELP_en.md</code></div>
+          <div class="hint"><span id="lblHelpSubtitle">Documentation file:</span> <code id="helpFilename">HELP-en.md</code></div>
         </div>
         <div class="btn-row">
           <div class="seg" id="helpViewMode">
@@ -1454,14 +1465,14 @@
   </div>
 
 <script src="/static/js/common.js?v=094"></script>
-<script src="/static/js/tab-roms.js?v=094"></script>
-<script src="/static/js/tab-bios.js?v=094"></script>
-<script src="/static/js/tab-deploy.js?v=094"></script>
-<script src="/static/js/tab-mappings.js?v=094"></script>
-<script src="/static/js/tab-tools.js?v=094"></script>
-<script src="/static/js/tab-curation.js?v=094"></script>
-<script src="/static/js/tab-maintenance.js?v=094"></script>
-<script src="/static/js/tab-help.js?v=094"></script>
+<script src="/static/js/tab_roms.js?v=094"></script>
+<script src="/static/js/tab_bios.js?v=094"></script>
+<script src="/static/js/tab_deploy.js?v=094"></script>
+<script src="/static/js/tab_mappings.js?v=094"></script>
+<script src="/static/js/tab_tools.js?v=094"></script>
+<script src="/static/js/tab_curation.js?v=094"></script>
+<script src="/static/js/tab_maintenance.js?v=094"></script>
+<script src="/static/js/tab_help.js?v=094"></script>
 <script src="/static/js/main.js?v=094"></script>
 </body>
 </html>

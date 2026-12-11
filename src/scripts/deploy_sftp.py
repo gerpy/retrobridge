@@ -10,8 +10,8 @@ Description      : Pushes projected ROM or BIOS folders from the NAS to Linux
                    and Android handheld consoles over SFTP using rclone, with:
                      - Dual LAN / Tailscale WAN endpoints per console
                      - Isolated obscured password store (/data/deploy-secrets.json)
-                     - 3-layer exclusion rules (system + protected-dirs.txt + local)
-                     - Predefined exclusion templates (SpruceOS, ES-DE, OnionOS, muOS)
+                     - 3-layer exclusion rules (system + /data/protected-dirs/*.conf + local)
+                     - Per-file exclusion templates (/data/deploy-templates/*.conf)
                      - Pre-flight remote path verification & target_lock guardrails
                      - Structured --use-json-log --stats 1s parsing & clean cancellation
 """
@@ -44,16 +44,65 @@ SYSTEM_EXCLUDES = [
     "._*",
 ]
 
-def load_exclude_templates() -> dict[str, dict]:
-    """Load editable per-OS rclone exclusion templates from src/config/deploy-templates.json."""
-    path = config.DEPLOY_TEMPLATES_FILE
-    if not path.is_file():
-        return {}
+def ensure_deploy_templates_seeded() -> list[str]:
+    """Copy unseen bundled SFTP exclusion templates into /data/deploy-templates/ once (.seeded.json)."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+        copied = fs.seed_directory_from_defaults(
+            config.DEFAULT_DEPLOY_TEMPLATES_DIR,
+            config.DEPLOY_TEMPLATES_DIR,
+            ".conf",
+        )
+    except OSError:
+        return []
+    if copied:
+        logging_store.append_log(
+            "deploy",
+            "INFO",
+            f"Seeded {len(copied)} default deploy template(s) into {config.DEPLOY_TEMPLATES_DIR}: {', '.join(copied)}",
+        )
+    return copied
+
+
+def load_exclude_templates() -> dict[str, dict]:
+    """Load per-OS rclone exclusion templates from /data/deploy-templates/*.conf.
+
+    Each .conf file represents one dropdown entry: an optional `# Label: <Name>` header
+    controls the display label (falling back to the filename stem), and non-comment lines
+    define local rclone exclusion patterns. Users can drop custom .conf files freely without
+    being overwritten by `git pull`.
+    """
+    ensure_deploy_templates_seeded()
+    templates: dict[str, dict] = {}
+    if not config.DEPLOY_TEMPLATES_DIR.is_dir():
+        return templates
+
+    for path in sorted(config.DEPLOY_TEMPLATES_DIR.glob("*.conf")):
+        if not path.is_file():
+            continue
+        slug = path.stem.strip()
+        if not slug:
+            continue
+        label = slug
+        patterns: list[str] = []
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("#"):
+                # Optional `# Label: Human Name` header sets the dropdown display text
+                if line.lower().startswith("# label:"):
+                    cand = line.split(":", 1)[1].strip()
+                    if cand:
+                        label = cand
+                continue
+            if line not in patterns:
+                patterns.append(line)
+        templates[slug] = {"label": label, "patterns": patterns, "filename": path.name}
+    return templates
 
 
 # ---------- rclone Binary & Isolated Password Store ----------
@@ -196,6 +245,7 @@ def normalize_deploy_preset(data: dict) -> dict:
         del_mode = "after"
 
     def _clamp_int(val, default: int, lo: int, hi: int) -> int:
+        """Coerce `val` to an integer clamped within `[lo, hi]`, returning `default` on invalid input."""
         try:
             return max(lo, min(hi, int(val)))
         except (TypeError, ValueError):
@@ -316,7 +366,10 @@ def list_deploy_subfolders(preset: dict) -> list[str]:
 # ---------- 3-Layer Exclusion Builder & rclone SFTP Runner ----------
 
 def compute_effective_excludes(preset: dict, subfolder: str = "") -> dict:
-    """Compute the 3-layer rclone exclude rules (system + protected-dirs.txt + local)."""
+    """Compute the 3-layer rclone exclude rules (system + /data/protected-dirs/ + local)."""
+    # Layer 1: system metadata & RetroBridge manifests (never synced or deleted remotely)
+    # Layer 2: active /data/protected-dirs/*.conf packs anchored at '/<pat>/**' for root ROM pushes
+    # Layer 3: per-console local exclusions (artwork, gamelists, saves); rclone runs with --ignore-case
     inherited: list[str] = []
     if preset.get("inherit_protected_dirs", True) and preset.get("source_kind", "rom") == "rom":
         try:
@@ -499,9 +552,212 @@ def _fmt_eta(seconds) -> str:
     return f"{h}h{m:02d}m{s:02d}s" if h else f"{m}m{s:02d}s"
 
 
-# ---------- rclone SFTP Sync / Dry-Run Execution ----------
+# ---------- rclone SFTP Sync / Dry-Run Pipeline Helpers ----------
 
-# Execute rclone copy/sync with live JSON stats parsing and cooperative cancellation
+def _preflight_deploy_target(
+    preset: dict,
+    src_root: Path,
+    sub: str,
+    ep_key: str,
+    ep: dict,
+    progress_cb: Callable | None,
+    lang: str,
+) -> tuple[Path, str]:
+    """Validate local projection manifest/non-emptiness and verify remote SFTP path + optional sentinel."""
+    if not src_root.is_dir():
+        raise FileNotFoundError(f"Projection folder does not exist on NAS: {src_root}")
+    expected_manifest = (
+        config.BIOS_MANIFEST_NAME if preset.get("source_kind") == "bios" else config.ROM_MANIFEST_NAME
+    )
+    if not (src_root / expected_manifest).is_file():
+        raise ValueError(
+            f"Source folder '{src_root.name}' has no {expected_manifest}. Run Apply on the source preset first."
+        )
+    src_dir = (src_root / sub) if sub else src_root
+    if not src_dir.is_dir():
+        raise FileNotFoundError(f"Selected subfolder does not exist: {src_dir}")
+    if not any(src_dir.iterdir()):
+        raise ValueError(f"Refusing to sync empty source folder: {src_dir}")
+
+    remote_root = preset["remote_path"].rstrip("/") or "/"
+    remote_target = f"{remote_root}/{sub}" if sub else remote_root
+
+    # Guardrail: verify remote SFTP reachability and sentinel folder before syncing
+    fs.emit_progress(progress_cb, 3, i18n.t(lang, "deploy_checking_remote", host=ep["host"], port=ep["port"]))
+    preflight = test_sftp_connection(preset["id"], endpoint_key=ep_key)
+    if not preflight["ok"]:
+        raise RuntimeError(f"Pre-flight SFTP check failed: {preflight.get('error', 'unreachable')}")
+    if preflight.get("sentinel_subdir") and not preflight.get("sentinel_ok"):
+        raise RuntimeError(
+            f"Sentinel folder '{preflight['sentinel_subdir']}' not found in {remote_root}. "
+            "Check that the console SD card is mounted."
+        )
+    return src_dir, remote_target
+
+
+def _build_rclone_sync_cmd(
+    rclone_path: str,
+    preset: dict,
+    ep: dict,
+    src_dir: Path,
+    remote_target: str,
+    excludes: dict,
+    apply: bool,
+) -> tuple[list[str], str, str]:
+    """Build the guarded `rclone copy/sync` argv (never passing `--delete-excluded` or plaintext passwords)."""
+    rc = preset["rclone"]
+    del_mode = rc.get("delete_mode", "after")
+    rclone_verb = "copy" if del_mode == "none" else "sync"
+
+    cmd = [
+        rclone_path, rclone_verb,
+        str(src_dir),
+        f":sftp:{remote_target}",
+        *_base_sftp_flags(preset, ep),
+        "--transfers", str(rc.get("transfers", 1)),
+        "--checkers", str(rc.get("checkers", 4)),
+        "--use-json-log",
+        "--log-level", "INFO",
+        "--stats", "1s",
+        "--stats-log-level", "NOTICE",
+        "--ignore-case",
+    ]
+    if rc.get("size_only", True):
+        cmd.append("--size-only")
+    if rclone_verb == "sync":
+        cmd.append("--delete-during" if del_mode == "during" else "--delete-after")
+        max_del = int(rc.get("max_delete", 50) or 0)
+        if max_del > 0:
+            cmd.extend(["--max-delete", str(max_del)])
+    if ep.get("bwlimit"):
+        cmd.extend(["--bwlimit", ep["bwlimit"]])
+    if not apply:
+        cmd.append("--dry-run")
+    for pat in excludes["all"]:
+        cmd.extend(["--exclude", pat])
+    return cmd, rclone_verb, del_mode
+
+
+def _emit_rclone_stats_progress(
+    stats: dict,
+    apply: bool,
+    counts: tuple[int, int, int],
+    progress_cb: Callable | None,
+    lang: str,
+) -> None:
+    """Translate an rclone JSON `stats` event into live percentage, throughput, ETA, and active filename."""
+    b_done = int(stats.get("bytes") or 0)
+    b_tot = int(stats.get("totalBytes") or 0)
+    checks = int(stats.get("checks") or 0)
+    tot_checks = int(stats.get("totalChecks") or 0)
+    speed = float(stats.get("speed") or 0.0)
+    eta = stats.get("eta")
+    transferring = stats.get("transferring") or []
+    cur_file = str(transferring[0].get("name") or "") if (transferring and isinstance(transferring[0], dict)) else ""
+    cur_pct = int(transferring[0].get("percentage") or 0) if (transferring and isinstance(transferring[0], dict)) else 0
+
+    if b_tot > 0:
+        pct = max(8, min(99, int((b_done / b_tot) * 100)))
+    elif tot_checks > 0:
+        pct = max(8, min(95, int((checks / tot_checks) * 90)))
+    else:
+        pct = 12
+
+    n_adds, n_updates, n_deletes = counts
+    if apply and cur_file:
+        prog_msg = f"{Path(cur_file).name} ({cur_pct}%) · {_fmt_bytes(b_done)} / {_fmt_bytes(b_tot)} · {_fmt_bytes(speed)}/s · ETA {_fmt_eta(eta)}"
+    elif not apply:
+        prog_msg = i18n.t(lang, "deploy_scanning", checks=checks, adds=n_adds, updates=n_updates, deletes=n_deletes, volume=_fmt_bytes(b_tot))
+    else:
+        prog_msg = f"{_fmt_bytes(b_done)} / {_fmt_bytes(b_tot)} · {_fmt_bytes(speed)}/s · ETA {_fmt_eta(eta)}"
+
+    fs.emit_progress(
+        progress_cb,
+        pct,
+        prog_msg,
+        {
+            "bytes": b_done,
+            "total_bytes": b_tot,
+            "speed": speed,
+            "eta": eta,
+            "current_file": cur_file,
+            "current_file_pct": cur_pct,
+            "checks": checks,
+        },
+    )
+
+
+def _stream_rclone_process(
+    cmd: list[str],
+    preset_id: str,
+    apply: bool,
+    progress_cb: Callable | None,
+    proc_cb: Callable | None,
+    lang: str,
+) -> tuple[int, float, dict, list[str], list[str], list[str], list[str], list[str], list[str]]:
+    """Run `rclone` with `--use-json-log`, stream live progress events, and classify adds/updates/deletes."""
+    adds, updates, deletes, errors, warnings, log_lines = [], [], [], [], [], []
+    last_stats: dict = {}
+
+    proc = subprocess.Popen(
+        cmd,
+        env=_build_rclone_env(preset_id),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    if proc_cb:
+        proc_cb(proc)
+
+    t0 = time.monotonic()
+    try:
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                log_lines.append(line)
+                continue
+
+            stats = ev.get("stats")
+            if isinstance(stats, dict):
+                last_stats = stats
+                _emit_rclone_stats_progress(stats, apply, (len(adds), len(updates), len(deletes)), progress_cb, lang)
+                continue
+
+            # Classify per-file JSON log events emitted in both dry-run and live push modes
+            level = str(ev.get("level") or "").lower()
+            msg = str(ev.get("msg") or "").strip()
+            obj = str(ev.get("object") or "").strip()
+            skipped = str(ev.get("skipped") or "").strip().lower()
+            low_msg = msg.lower()
+
+            if obj:
+                if skipped == "copy" or "skipped copy" in low_msg or "copied (new)" in low_msg:
+                    adds.append(obj)
+                elif skipped == "update" or "copied (replaced existing)" in low_msg:
+                    updates.append(obj)
+                elif skipped == "delete" or "skipped delete" in low_msg or low_msg == "deleted":
+                    deletes.append(obj)
+            if level == "error":
+                errors.append(f"{obj + ': ' if obj else ''}{msg}")
+            elif level == "warning":
+                warnings.append(f"{obj + ': ' if obj else ''}{msg}")
+            if msg and len(log_lines) < 500:
+                log_lines.append(f"[{level.upper() or 'INFO'}] {obj + ' — ' if obj else ''}{msg}")
+
+        rc_code = proc.wait()
+    finally:
+        if proc_cb:
+            proc_cb(None)
+
+    return rc_code, round(time.monotonic() - t0, 2), last_stats, adds, updates, deletes, warnings, errors, log_lines
+
+
 def run_deploy_sync(
     preset_id: str,
     apply: bool = False,
@@ -512,7 +768,7 @@ def run_deploy_sync(
     cancel_check: Callable[[], bool] | None = None,
     lang: str = "en",
 ) -> dict:
-    """Execute an rclone SFTP dry-run or live push with guardrails and structured JSON progress."""
+    """Execute an rclone SFTP dry-run or live push with pre-flight guardrails and structured JSON progress."""
     l = i18n.norm_lang(lang)
     st = get_rclone_status()
     if not st["available"]:
@@ -524,191 +780,30 @@ def run_deploy_sync(
         raise ValueError("No SFTP password saved for this target. Enter a password and click Save first.")
 
     src_root, _ = resolve_deploy_source(preset)
-    sub = (subfolder or "").strip().strip("/")
-    if sub:
-        sub = config.validate_sys_dirname(sub)
+    sub = config.validate_sys_dirname(subfolder) if (subfolder or "").strip().strip("/") else ""
 
     with fs.target_lock(src_root, f"DEPLOY {'PUSH' if apply else 'DRY-RUN'} ({preset['id']})"):
-        # Guardrail 1: refuse missing/empty/unprojected source directory
-        if not src_root.is_dir():
-            raise FileNotFoundError(f"Projection folder does not exist on NAS: {src_root}")
-        expected_manifest = (
-            config.BIOS_MANIFEST_NAME if preset.get("source_kind") == "bios" else config.ROM_MANIFEST_NAME
-        )
-        if not (src_root / expected_manifest).is_file():
-            raise ValueError(
-                f"Source folder '{src_root.name}' has no {expected_manifest}. Run Apply on the source preset first."
-            )
-        src_dir = (src_root / sub) if sub else src_root
-        if not src_dir.is_dir():
-            raise FileNotFoundError(f"Selected subfolder does not exist: {src_dir}")
-        if not any(src_dir.iterdir()):
-            raise ValueError(f"Refusing to sync empty source folder: {src_dir}")
-
-        remote_root = preset["remote_path"].rstrip("/") or "/"
-        remote_target = f"{remote_root}/{sub}" if sub else remote_root
-
-        # Guardrail 2: pre-flight remote path check (prevents writing into unmounted SD mountpoint)
-        fs.emit_progress(
-            progress_cb,
-            3,
-            i18n.t(l, "deploy_checking_remote", host=ep["host"], port=ep["port"]),
-        )
-        preflight = test_sftp_connection(preset["id"], endpoint_key=ep_key)
-        if not preflight["ok"]:
-            raise RuntimeError(f"Pre-flight SFTP check failed: {preflight.get('error', 'unreachable')}")
-        if preflight.get("sentinel_subdir") and not preflight.get("sentinel_ok"):
-            raise RuntimeError(
-                f"Sentinel folder '{preflight['sentinel_subdir']}' not found in {remote_root}. "
-                "Check that the console SD card is mounted."
-            )
+        # Stage 1: Local manifest/non-empty checks + remote SFTP/sentinel pre-flight
+        src_dir, remote_target = _preflight_deploy_target(preset, src_root, sub, ep_key, ep, progress_cb, l)
         if cancel_check and cancel_check():
             return {"cancelled": True, "mode": "PUSH" if apply else "DRY-RUN"}
 
-        # Build rclone command (NEVER --delete-excluded, NEVER --sftp-pass in argv)
-        rc = preset["rclone"]
-        del_mode = rc.get("delete_mode", "after")
-        rclone_verb = "copy" if del_mode == "none" else "sync"
+        # Stage 2: Assemble 3-layer exclusions and guarded rclone command
         excludes = compute_effective_excludes(preset, subfolder=sub)
-
-        cmd = [
-            st["path"], rclone_verb,
-            str(src_dir),
-            f":sftp:{remote_target}",
-            *_base_sftp_flags(preset, ep),
-            "--transfers", str(rc.get("transfers", 1)),
-            "--checkers", str(rc.get("checkers", 4)),
-            "--use-json-log",
-            "--log-level", "INFO",
-            "--stats", "1s",
-            "--stats-log-level", "NOTICE",
-            "--ignore-case",
-        ]
-        if rc.get("size_only", True):
-            cmd.append("--size-only")
-        if rclone_verb == "sync":
-            cmd.append("--delete-during" if del_mode == "during" else "--delete-after")
-            max_del = int(rc.get("max_delete", 50) or 0)
-            if max_del > 0:
-                cmd.extend(["--max-delete", str(max_del)])
-        if ep.get("bwlimit"):
-            cmd.extend(["--bwlimit", ep["bwlimit"]])
-        if not apply:
-            cmd.append("--dry-run")
-        for pat in excludes["all"]:
-            cmd.extend(["--exclude", pat])
-
+        cmd, rclone_verb, del_mode = _build_rclone_sync_cmd(
+            st["path"], preset, ep, src_dir, remote_target, excludes, apply
+        )
         fs.emit_progress(
             progress_cb,
             6,
             i18n.t(l, "deploy_running", verb=rclone_verb, dry_suffix="" if apply else i18n.t(l, "deploy_dry_suffix")),
         )
 
-        adds: list[str] = []
-        updates: list[str] = []
-        deletes: list[str] = []
-        errors: list[str] = []
-        warnings: list[str] = []
-        log_lines: list[str] = []
-        last_stats: dict = {}
-
-        proc = subprocess.Popen(
-            cmd,
-            env=_build_rclone_env(preset["id"]),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+        # Stage 3: Execute rclone subprocess and stream structured progress
+        rc_code, elapsed, last_stats, adds, updates, deletes, warnings, errors, log_lines = _stream_rclone_process(
+            cmd, preset["id"], apply, progress_cb, proc_cb, l
         )
-        if proc_cb:
-            proc_cb(proc)
 
-        t0 = time.monotonic()
-        try:
-            assert proc.stdout is not None
-            for raw_line in proc.stdout:
-                line = raw_line.strip()
-                if not line:
-                    continue
-                try:
-                    ev = json.loads(line)
-                except json.JSONDecodeError:
-                    log_lines.append(line)
-                    continue
-
-                level = str(ev.get("level") or "").lower()
-                msg = str(ev.get("msg") or "").strip()
-                obj = str(ev.get("object") or "").strip()
-                skipped = str(ev.get("skipped") or "").strip().lower()
-                stats = ev.get("stats")
-
-                if isinstance(stats, dict):
-                    last_stats = stats
-                    b_done = int(stats.get("bytes") or 0)
-                    b_tot = int(stats.get("totalBytes") or 0)
-                    checks = int(stats.get("checks") or 0)
-                    tot_checks = int(stats.get("totalChecks") or 0)
-                    speed = float(stats.get("speed") or 0.0)
-                    eta = stats.get("eta")
-                    transferring = stats.get("transferring") or []
-                    cur_file = ""
-                    cur_pct = 0
-                    if transferring and isinstance(transferring[0], dict):
-                        cur_file = str(transferring[0].get("name") or "")
-                        cur_pct = int(transferring[0].get("percentage") or 0)
-
-                    if b_tot > 0:
-                        pct = max(8, min(99, int((b_done / b_tot) * 100)))
-                    elif tot_checks > 0:
-                        pct = max(8, min(95, int((checks / tot_checks) * 90)))
-                    else:
-                        pct = 12
-
-                    if apply and cur_file:
-                        prog_msg = f"{Path(cur_file).name} ({cur_pct}%) · {_fmt_bytes(b_done)} / {_fmt_bytes(b_tot)} · {_fmt_bytes(speed)}/s · ETA {_fmt_eta(eta)}"
-                    elif not apply:
-                        prog_msg = i18n.t(l, "deploy_scanning", checks=checks, adds=len(adds), updates=len(updates), deletes=len(deletes), volume=_fmt_bytes(b_tot))
-                    else:
-                        prog_msg = f"{_fmt_bytes(b_done)} / {_fmt_bytes(b_tot)} · {_fmt_bytes(speed)}/s · ETA {_fmt_eta(eta)}"
-
-                    fs.emit_progress(
-                        progress_cb,
-                        pct,
-                        prog_msg,
-                        {
-                            "bytes": b_done,
-                            "total_bytes": b_tot,
-                            "speed": speed,
-                            "eta": eta,
-                            "current_file": cur_file,
-                            "current_file_pct": cur_pct,
-                            "checks": checks,
-                        },
-                    )
-                    continue
-
-                # Classify file-level events (dry-run and live apply)
-                low_msg = msg.lower()
-                if obj:
-                    if skipped == "copy" or "skipped copy" in low_msg or "copied (new)" in low_msg:
-                        adds.append(obj)
-                    elif skipped == "update" or "copied (replaced existing)" in low_msg:
-                        updates.append(obj)
-                    elif skipped == "delete" or "skipped delete" in low_msg or low_msg == "deleted":
-                        deletes.append(obj)
-                if level == "error":
-                    errors.append(f"{obj + ': ' if obj else ''}{msg}")
-                elif level == "warning":
-                    warnings.append(f"{obj + ': ' if obj else ''}{msg}")
-                if msg and len(log_lines) < 500:
-                    log_lines.append(f"[{level.upper() or 'INFO'}] {obj + ' — ' if obj else ''}{msg}")
-
-            rc_code = proc.wait()
-        finally:
-            if proc_cb:
-                proc_cb(None)
-
-        elapsed = round(time.monotonic() - t0, 2)
         was_cancelled = bool(cancel_check and cancel_check())
         if not was_cancelled and rc_code != 0:
             errors.append(f"rclone exited with code {rc_code}")
@@ -717,12 +812,13 @@ def run_deploy_sync(
         b_tot = int(last_stats.get("totalBytes") or 0)
         checks = int(last_stats.get("checks") or 0)
         speed = float(last_stats.get("speed") or 0.0)
-
         mode_str = "CANCELLED" if was_cancelled else ("PUSH" if apply else "DRY-RUN")
+
         logging_store.append_log(
             "deploy",
             "WARN" if was_cancelled else ("ERROR" if errors else "INFO"),
-            f"[{mode_str}] target='{preset['id']}' ({ep['host']}:{ep['port']}{remote_target}) +{len(adds)} ~{len(updates)} -{len(deletes)} bytes={b_done}/{b_tot} elapsed={elapsed}s errors={len(errors)}",
+            f"[{mode_str}] target='{preset['id']}' ({ep['host']}:{ep['port']}{remote_target}) "
+            f"+{len(adds)} ~{len(updates)} -{len(deletes)} bytes={b_done}/{b_tot} elapsed={elapsed}s errors={len(errors)}",
         )
 
         rep = {

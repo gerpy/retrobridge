@@ -25,7 +25,7 @@ RetroBridge bridges your central **RomM** library on a NAS and your emulation ha
 - **Multi-disc `.m3u` layouts:** choose between flat, subfolder (all files, with optional `.m3u` suffix for ES-DE), or `.m3u` at root + discs in `.MULTI`.
 - **MD5-verified BIOS projection (API copies, not hardlinked):** downloads firmwares from RomM's API into `BIOS/Projections/<Target>` with an `(size, mtime, md5)` manifest cache in `.retrobridge-bios-manifest.json`, plus per-file rename (`slug/file -> target`) and exclude (`-`) rules in `bios-*.tsv`.
 - **Guarded incremental SFTP Push (`rclone`):** dual LAN / Tailscale WAN endpoints with independent `--bwlimit`, obscured isolated passwords, 3-layer case-insensitive exclusions, SFTP connectivity + sentinel test, `--dry-run` preview with red deletion alert, `--delete-after` (ROMs), `rclone copy` (BIOS), and `--max-delete`.
-- **Built-in mapping & protection editor:** 7 bundled OS families seeded once via `.seeded.json` (never overwritten on updates), plus full editing of `roms-*.tsv`, `bios-*.tsv`, and `[pack]` rules in `protected-dirs.txt` with one-click default restoration.
+- **Built-in mapping & protection editor:** 7 bundled OS families seeded once via `.seeded.json` (never overwritten on updates), plus full per-file editing of `/data/mappings/*.tsv` and `/data/protected-dirs/*.conf` packs with one-click default restoration.
 - **Tools Tab — List Export (.txt / .tsv):** extract quote-free human-readable `.txt` lists (`[platform/subfolder] rom | game`, default) or 4-column `.tsv` files directly from RomM (selected platforms, platforms ∩ collection, and set operations A \ B, B \ A, A ∩ B, A ∪ B) with editorial arcade `.zip` variant merging, standardized lowercase hyphenated filenames, saved custom names, and direct local folder overwrite.
 - **Tools Tab — Set-Based Collections:** create brand-new RomM manual collections from hierarchical nested `AND` / `OR` / `NOT` collection groups, with read-only preview and strictly additive API calls (`POST /api/collections` and `POST /api/collections/{id}/roms` using `ROMM_API_TOKEN` with `collections.write` scope — zero modifications or deletions).
 - **Tools Tab — Collection Import:** load or paste a `.txt` / `.tsv` list (requiring an explicit `[platform]` prefix to prevent multi-platform filename collisions while keeping `| Game Title` optional), verify every file strictly against existing RomM ROMs (zero ghost entries), and create a brand-new manual collection.
@@ -53,7 +53,7 @@ This unified tab manages both **ROMs Projection** (`project-rom-*.json`, blue ca
 - **Step A (Platforms):** include only checked platforms or all except checked ones.
 - **Step B (Collections — DNF logic):** combine `OR` blocks of `AND` / `NOT` collection conditions, scoped to Step A platforms or across the full catalog.
 - **Step C (Arcade sources & homonyms):** pick which subfolders to project per RomM 5.5+ arcade platform (`fbneo`, `fba`, `mame`, `neogeomvs`...), configure priority order, and set per-file overrides.
-- **Step D (Protected folder packs):** all packs from `/data/protected-dirs.txt` are active by default; check a pack only to disable it on a specific preset.
+- **Step D (Protected folder packs):** all packs from `/data/protected-dirs/*.conf` are active by default; check a pack only to disable it on a specific preset.
 - **Simulate & Apply:** **Simulate (Dry-Run)** previews exact additions, updates, and deletions; **Apply** writes zero-copy hardlinks, `.m3u` playlists, `.retrobridge-manifest.json`, and `<Target>.tsv`.
 
 ### BIOS Projection (MD5-Verified API Copies)
@@ -68,7 +68,7 @@ The sidebar separates **ROMs Deploy** (`deploy-rom-*.json`, blue) and **BIOS Dep
 
 - **Copy vs Copy for BIOS / ROMs:** **Copy** duplicates a target of the same kind; **Copy for BIOS** (or **for ROMs**) preserves endpoints, username, and the server-side password while clearing the remote path and exclusions and switching BIOS defaults safely to **`rclone copy`**.
 - **Dual Endpoints (LAN / Tailscale WAN):** one-click switch between LAN and Tailscale WAN with independent port and `--bwlimit`.
-- **3-Layer Case-Insensitive Exclusions:** system files + active `protected-dirs.txt` packs (on root ROM pushes) + editable per-console exclusions with preset templates. `--delete-excluded` is never passed to `rclone`.
+- **3-Layer Case-Insensitive Exclusions:** system files + active `/data/protected-dirs/*.conf` packs (on root ROM pushes) + editable per-console exclusions with per-file preset templates from `/data/deploy-templates/*.conf`. `--delete-excluded` is never passed to `rclone`.
 - **Guardrails:** **Test SFTP** (with optional sentinel folder), **Simulate (`--dry-run`)** with red deletion banner, `--delete-after` default for ROMs, `rclone copy` recommended for BIOS, and `--max-delete`.
 
 ---
@@ -76,7 +76,7 @@ The sidebar separates **ROMs Deploy** (`deploy-rom-*.json`, blue) and **BIOS Dep
 ## 6. Tab 3 — OS Mappings & Protected Folders
 
 - **ROMs (`roms-*.tsv`) and BIOS (`bios-*.tsv`) mappings:** 7 bundled OS profiles (`ES-DE / RetroArch`, `Spruce OS`, `OnionOS`, `muOS`, `KNULLI / Batocera`, `ArkOS / ROCKNIX`, `MinUI / NextUI`) are seeded once from `src/defaults/mappings/` into `/data/mappings/` and tracked in `.seeded.json`. Your edits and deletions are preserved across `git pull` updates, and bundled tables offer a **Restore default** button. Create (**+ New**), edit, duplicate (**Copy**), or delete tables directly in the UI.
-- **Protected ROM folders (`protected-dirs.txt`, at the bottom of the ROMs Mappings card):** protects **top-level non-RomM folders** (e.g. `android*`, `emulators`, `gamenative`, `PORTS`) during ROM projections and is inherited as `/<folder>/**` on root ROM SFTP pushes. Distinct from **Local console exclusions** (Tab 2), which protect **console-generated files inside ROM folders** (e.g. `Imgs/**`, `gamelist.xml`, `*.srm`, `.res/**`).
+- **Protected ROM folder packs (`/data/protected-dirs/*.conf`, at the bottom of the ROMs Mappings card):** each `.conf` file defines one independent pack protecting **top-level non-RomM folders** (e.g. `android*`, `emulators`, `gamenative`, `PORTS`) during ROM projections and inherited as `/<folder>/**` on root ROM SFTP pushes. Distinct from **Local console exclusions** (Tab 2), which protect **console-generated files inside ROM folders** (e.g. `Imgs/**`, `gamelist.xml`, `*.srm`, `.res/**`).
 
 ---
 
@@ -185,12 +185,13 @@ filesystem:
   - `/data/presets/*.json`: flat presets with locked prefixes (`project-rom-*`, `project-bios-*`, `deploy-rom-*`, `deploy-bios-*`).
   - `/data/mappings/*.tsv` + `.seeded.json`: user-editable OS mapping tables seeded once from `src/defaults/mappings/` (`/app/defaults/mappings/` inside the container).
   - `/data/deploy-secrets.json`: SFTP passwords obscured via `rclone obscure -` on `stdin`, never exposed in presets or API responses, injected only via `RCLONE_SFTP_PASS`.
-  - `/data/protected-dirs.txt`: `[pack]` folder protection rules (auto-seeded from `src/defaults/protected-dirs.default.txt`).
+  - `/data/protected-dirs/*.conf` + `.seeded.json`: per-pack protected folder rules seeded once from `src/defaults/protected-dirs/` (existing legacy `/data/protected-dirs.txt` files are migrated automatically).
+  - `/data/deploy-templates/*.conf` + `.seeded.json`: per-OS SFTP local exclusion templates seeded once from `src/defaults/deploy-templates/` (`# Label:` sets the dropdown title; drop custom `.conf` files freely).
   - `/data/jobs-state.json`: persisted active job state for browser reload reconnection.
   - `/data/tools-config.json`: persisted Tools tab preferences (List Export & Collection Builder).
   - `/data/retrobridge.log`: rotating 512 KB diagnostic log.
 - **Local folder overwrite in Tools (File System Access API):** picking a local folder and overwriting files directly relies on `window.showDirectoryPicker` and browser IndexedDB, requiring **HTTPS** (e.g. reverse proxy) or `localhost` on a supported browser (Chromium/Edge, or Brave with `brave://flags/#file-system-access-api`). Over plain HTTP or Firefox/Safari, RetroBridge automatically falls back to standard browser downloads (and a `.zip` archive for *Download all*).
-- **App customization:** UI and backend translations live in `src/config/translations.json`; SFTP exclusion templates live in `src/config/deploy-templates.json`.
+- **App customization:** per-language translations live in `src/config/i18n/{en,es,fr}.json`; custom SFTP exclusion templates can be dropped directly into `/data/deploy-templates/`.
 
 ### Appendix D — Command-Line & Cron Execution
 

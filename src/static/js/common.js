@@ -15,6 +15,7 @@ const S = {
   _jobTickTimer: null,
   lastDryRun: { rom: {}, bios: {}, deploy: {} },
   mapping: null,
+  protPack: null,
   mappingMode: "tsv",
   mapSort: { col: "romm_slug", dir: 1 },
   diagResults: {},
@@ -36,11 +37,13 @@ const S = {
 
 const T = () => S.i18n[S.lang] || S.i18n.en || {};
 
+/** Translate a UI key and interpolate `{placeholder}` variables with English fallback. */
 function tf(key, vars = {}) {
   const raw = T()[key] ?? S.i18n.en?.[key] ?? key;
   return String(raw).replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : ""));
 }
 
+/** Fetch the EN/ES/FR UI translation dictionary from `/api/i18n`. */
 async function loadI18n() {
   try {
     S.i18n = await api("/api/i18n");
@@ -49,6 +52,7 @@ async function loadI18n() {
   }
 }
 
+/** Switch Tab 1 between the ROM projection pane and the BIOS projection pane. */
 function switchProjectionKind(kind) {
   const k = kind === "bios" ? "bios" : "rom";
   S.projKind = k;
@@ -61,12 +65,14 @@ function switchProjectionKind(kind) {
 }
 const $ = (id) => document.getElementById(id);
 
+/** Escape HTML special characters to prevent XSS when building innerHTML strings. */
 function esc(str) {
   return String(str ?? "").replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
   ));
 }
 
+/** Display a temporary floating notification banner (`ok`, `err`, or neutral). */
 function toast(msg, kind = "") {
   const el = $("toast");
   el.textContent = msg;
@@ -75,6 +81,7 @@ function toast(msg, kind = "") {
   toast._t = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
+/** Perform a JSON fetch request and throw an Error carrying `status` and `data` on HTTP failures. */
 async function api(url, opts = {}) {
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json" },
@@ -197,12 +204,14 @@ function applyTranslations() {
   $("lblMapProtSidebarTitle").textContent = t.mapProtSidebarTitle;
   $("btnNewRomMap").textContent = t.newBtn;
   $("btnNewBiosMap").textContent = t.newBtn;
+  $("btnNewProtPack").textContent = t.newBtn;
   $("btnSaveMap").textContent = t.saveBtn;
   $("btnCopyMap").textContent = t.copyBtn;
   $("btnAddMapRow").textContent = t.addRowBtn;
   $("btnResetProt").textContent = t.resetProtBtn;
   $("btnDeleteMap").textContent = t.deleteBtn;
   $("lblMapFilename").textContent = t.mapFilenameLbl;
+  $("lblProtFilename").textContent = t.protFilenameLbl;
   $("lblMapFilter").textContent = t.mapFilter;
   $("mapSearch").placeholder = t.mapFilterPh;
   $("lblMapComments").textContent = t.mapComments;
@@ -347,6 +356,7 @@ async function loadState(keepSelection = true) {
 }
 
 
+/** Format elapsed seconds into a compact human string (`12.3s` or `2m05s`). */
 function formatDuration(seconds) {
   const sec = Math.max(0, Number(seconds) || 0);
   if (sec < 60) return `${sec.toFixed(1)}s`;
@@ -360,12 +370,14 @@ function formatDuration(seconds) {
 
 const PRESET_PREFIXES = ["project-rom-", "project-bios-", "deploy-rom-", "deploy-bios-"];
 
+/** Return the mandatory preset filename prefix (`project-rom-`, `project-bios-`, `deploy-rom-`, `deploy-bios-`). */
 function prefixFor(kind, sourceKind = "rom") {
   if (kind === "bios") return "project-bios-";
   if (kind === "deploy") return sourceKind === "bios" ? "deploy-bios-" : "deploy-rom-";
   return "project-rom-";
 }
 
+/** Strip the canonical preset prefix to display only the user-editable slug. */
 function stripPresetPrefix(id) {
   const s = String(id || "").trim();
   for (const pfx of PRESET_PREFIXES) {
@@ -374,11 +386,13 @@ function stripPresetPrefix(id) {
   return s;
 }
 
+/** Combine a user slug with its mandatory kind prefix into a canonical preset ID. */
 function buildPrefixedId(slugOrId, kind, sourceKind = "rom") {
   const slug = stripPresetPrefix(slugOrId);
   return slug ? `${prefixFor(kind, sourceKind)}${slug}` : "";
 }
 
+/** Compute a non-colliding `-copy` slug when duplicating an existing preset. */
 function nextCopySlug(baseId, kind, sourceKind = "rom") {
   const clean = stripPresetPrefix(baseId || "preset").replace(/-copy\d*$/i, "") || "preset";
   const pfx = prefixFor(kind, sourceKind);
@@ -392,6 +406,7 @@ function nextCopySlug(baseId, kind, sourceKind = "rom") {
   return cand;
 }
 
+/** Enable or disable action buttons globally while a long-running background job executes. */
 function setGlobalBusy(busy) {
   const ids = [
     "btnDryRom", "btnApplyRom", "btnSaveRom",
@@ -404,6 +419,7 @@ function setGlobalBusy(busy) {
   });
 }
 
+/** Compute smooth client-side elapsed seconds for a running job from its local anchor timestamp. */
 function _jobElapsedSec(job) {
   if (!job) return 0;
   if (typeof job._localStartMs === "number") {
@@ -412,6 +428,7 @@ function _jobElapsedSec(job) {
   return Math.max(0, Number(job.elapsed) || 0);
 }
 
+/** Synchronize the global job banner and active tab progress bar with the latest job snapshot. */
 function _paintJobUI(job, overrideMsg = null) {
   const banner = $("globalJobBanner");
   if (!job) {
@@ -450,6 +467,7 @@ function _paintJobUI(job, overrideMsg = null) {
   }
 }
 
+/** Render finished job badges, reports, dry-run caches, and inventory links into the matching tab. */
 function _applyCompletedJobToTab(snap) {
   const t = T();
   const rep = snap.result;
@@ -505,6 +523,7 @@ function _applyCompletedJobToTab(snap) {
   }
 }
 
+/** Send a cooperative cancellation request for the currently running background job. */
 async function stopActiveJob() {
   if (!S.activeJob?.job_id) return;
   const jid = S.activeJob.job_id;
@@ -519,10 +538,12 @@ async function stopActiveJob() {
   }
 }
 
+/** Poll `/api/jobs/<id>` until completion, tolerating temporary network drops on browser/server reload. */
 async function attachToRunningJob(initialJob) {
   if (!initialJob?.job_id) return;
   if (S.activeJob && S.activeJob.job_id === initialJob.job_id) return;
 
+  // Monotonic sequence token ensures an older polling loop exits cleanly if a new attach starts
   const seq = ++S._jobPollSeq;
   const elapsed0 = Number(initialJob.elapsed) || 0;
   S.activeJob = { ...initialJob, _localStartMs: performance.now() - elapsed0 * 1000 };
@@ -606,6 +627,7 @@ $("btnGlobalJobView").addEventListener("click", () => {
   _paintJobUI(j);
 });
 
+/** Show the shared confirmation/alert modal and resolve a Promise with `true` (OK) or `false` (Cancel). */
 function openConfirmModal({ title, meta = "", effects = [], bannerText = "", bannerType = "warn", dryNoteText = "", dryNoteType = "info", confirmLabel = "", danger = false, hideCancel = false }) {
   return new Promise((resolve) => {
     const t = T();
@@ -675,6 +697,7 @@ function openConfirmModal({ title, meta = "", effects = [], bannerText = "", ban
   });
 }
 
+/** Display a structured troubleshooting dialog when ROM pre-flight hardlink verification fails (HTTP 422). */
 function openHardlinkErrorModal(diagnostic, fallbackError = "") {
   const t = T();
   const d = diagnostic || {};
@@ -700,6 +723,7 @@ function openHardlinkErrorModal(diagnostic, fallbackError = "") {
   });
 }
 
+/** Launch an asynchronous ROM or BIOS dry-run/apply job and attach the live progress poller. */
 async function startAndTrackProjection({ kind, presetId, applyMode, initialMsg, prefix }) {
   if (S.activeJob) {
     toast(T().jobAlreadyRunning, "err");

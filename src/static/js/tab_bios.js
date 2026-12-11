@@ -19,6 +19,7 @@ function renderBiosSidebar() {
   );
 }
 
+/** Return a fresh default BIOS projection preset object. */
 function defaultBiosPreset() {
   const biosMaps = (S.state?.mappings || []).filter((m) => m.kind === "bios");
   return {
@@ -32,6 +33,7 @@ function defaultBiosPreset() {
   };
 }
 
+/** Initialize a new unsaved BIOS preset and focus its ID field. */
 function newBiosPreset() {
   S.biosPreset = defaultBiosPreset();
   $("biosReportBadges").textContent = T().noRunYet;
@@ -40,6 +42,7 @@ function newBiosPreset() {
   renderBiosSidebar();
 }
 
+/** Select a saved BIOS preset from state and optionally switch Tab 1 to the BIOS pane. */
 function selectBiosPreset(id, activate = true) {
   const found = (S.state?.presets || []).find((p) => p.kind === "bios" && p.id === id);
   if (!found) return;
@@ -50,6 +53,7 @@ function selectBiosPreset(id, activate = true) {
   if (S.activeJob) _paintJobUI(S.activeJob);
 }
 
+/** Compute the active set of RomM platform slugs retained by the current BIOS include/exclude filter. */
 function getBiosRetainedSet() {
   const p = S.biosPreset;
   const all = (S.state?.platforms || []).map((x) => x.slug);
@@ -57,6 +61,7 @@ function getBiosRetainedSet() {
   return p.platforms.mode === "all_except" ? new Set(all.filter((s) => !sel.has(s))) : sel;
 }
 
+/** Show or hide the `<Target>.tsv` BIOS inventory download button for the selected preset. */
 function updateBiosTsvButton(preset, explicitName = null) {
   const btn = $("btnDownloadBiosTsv");
   if (preset && preset.id && preset.inventory_exists) {
@@ -69,6 +74,7 @@ function updateBiosTsvButton(preset, explicitName = null) {
   }
 }
 
+/** Populate all BIOS editor form fields, platform grid, and firmware preview from `S.biosPreset`. */
 function renderBiosEditor() {
   const p = S.biosPreset;
   if (!p) return;
@@ -130,6 +136,7 @@ function renderBiosPlatforms() {
   renderBiosPreview();
 }
 
+/** Compute the projected relative path (or null when excluded via `-`) for a BIOS preview entry. */
 function _resolveBiosPreviewRel(isFileKey, target, filename) {
   const t = String(target || ".").trim();
   if (t === "-") return null;
@@ -141,6 +148,7 @@ function _resolveBiosPreviewRel(isFileKey, target, filename) {
   return `${clean}/${filename}`;
 }
 
+/** Render the live preview list of RomM firmware files and their mapped output paths. */
 function renderBiosPreview() {
   const t = T();
   const p = S.biosPreset;
@@ -184,6 +192,7 @@ function renderBiosPreview() {
   $("biosPreviewList").textContent = allLines.length ? allLines.join("\n") : t.biosPreviewEmpty;
 }
 
+/** Read all BIOS editor DOM inputs back into `S.biosPreset`. */
 function collectBiosForm() {
   const p = S.biosPreset;
   const rawSlug = $("biosId").value.trim();
@@ -196,6 +205,7 @@ function collectBiosForm() {
   return p;
 }
 
+/** Persist the current BIOS preset via `POST /api/presets` and reload global state. */
 async function saveBiosPreset() {
   const data = await api("/api/presets", { method: "POST", body: JSON.stringify(collectBiosForm()) });
   S.biosPreset = data.preset;
@@ -204,6 +214,7 @@ async function saveBiosPreset() {
   return data.preset;
 }
 
+/** Save the current BIOS preset and start an async dry-run or apply projection job. */
 async function runBiosPreset(applyMode) {
   const t = T();
   if (S.activeJob) { toast(t.jobAlreadyRunning, "err"); return; }
@@ -235,6 +246,7 @@ $("btnBiosPlatAll").addEventListener("click", () => {
 });
 $("btnBiosPlatNone").addEventListener("click", () => { S.biosPreset.platforms.selected = []; renderBiosPlatforms(); });
 $("btnNewBiosPreset").addEventListener("click", () => newBiosPreset(true));
+/** Duplicate the current BIOS preset under a fresh `-copy` ID without saving yet. */
 function copyBiosPreset() {
   const t = T();
   const cur = collectBiosForm();

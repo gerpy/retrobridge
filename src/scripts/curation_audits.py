@@ -452,8 +452,85 @@ def _rom_is_projected(
 
 # ---------- Audit 1: Coverage & Orphans (Platform-Scoped) ----------
 
+def _find_uncollected_roms(
+    all_roms: list[dict],
+    scoped_roms: list[dict],
+    col_list: list[dict],
+    editorial_arcade: bool,
+) -> list[dict]:
+    """Return scoped ROMs absent from all RomM collections (optionally merging arcade `.zip` variants)."""
+    collected_ids: set[int] = set()
+    for c in col_list:
+        collected_ids.update(int(x) for x in (c.get("rom_ids") or set()))
+
+    collected_arcade_fnames: set[str] = set()
+    if editorial_arcade:
+        for r in all_roms:
+            if int(r["id"]) in collected_ids:
+                pslug = (r.get("platform_slug") or "").strip().lower()
+                fn = (r.get("fs_name") or "").strip().lower()
+                if pslug in config.ARCADE_PLATFORMS_SET and fn:
+                    collected_arcade_fnames.add(fn)
+
+    out: list[dict] = []
+    for r in scoped_roms:
+        if int(r["id"]) in collected_ids:
+            continue
+        pslug = (r.get("platform_slug") or "").strip().lower()
+        fn = (r.get("fs_name") or "").strip().lower()
+        if editorial_arcade and pslug in config.ARCADE_PLATFORMS_SET and fn in collected_arcade_fnames:
+            continue
+        out.append(r)
+    return out
+
+
+def _find_unindexed_master_files(all_roms: list[dict], plat_cfg: dict | None) -> list[str]:
+    """Walk `MASTER_DIR` and list non-junk ROM files absent from RomM's indexed catalog."""
+    indexed_paths: set[Path] = set()
+    indexed_dirs: set[Path] = set()
+    for r in all_roms:
+        dp = catalog.rom_disk_path(r)
+        if dp.exists():
+            try:
+                res = dp.resolve()
+                (indexed_dirs if res.is_dir() else indexed_paths).add(res)
+            except OSError:
+                pass
+
+    unindexed_lines: list[str] = []
+    if not config.MASTER_DIR.is_dir():
+        return unindexed_lines
+
+    master_resolved = config.MASTER_DIR.resolve()
+    for root, dirs, files in os.walk(master_resolved):
+        root_p = Path(root)
+        # Do not descend into directories already indexed as multi-file / multi-disc games
+        if root_p in indexed_dirs:
+            dirs[:] = []
+            continue
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in config.PROTECTED_DIRS)
+        for fn in sorted(files):
+            fp = root_p / fn
+            if fs.is_junk_file(fp) or fn in config.PROTECTED_NAMES or fp.suffix.lower() in config.INVENTORY_IGNORE_EXTS:
+                continue
+            try:
+                fp_res = fp.resolve()
+            except OSError:
+                continue
+            if fp_res in indexed_paths:
+                continue
+            rel = fp_res.relative_to(master_resolved).as_posix()
+            parts = rel.split("/")
+            top_plat = parts[0] if len(parts) > 1 else ""
+            if plat_cfg and top_plat and not catalog.platform_in_step_a(top_plat, plat_cfg):
+                continue
+            loc = "/".join(parts[:-1]) if len(parts) > 1 else "."
+            unindexed_lines.append(f"[{loc}] {parts[-1]}")
+    return unindexed_lines
+
+
 def run_audit_coverage(payload: dict | None = None) -> dict:
-    """Audit ROM coverage across RomM collections, projections, and Master/ for selected platforms."""
+    """Audit ROM coverage across RomM collections, on-disk projections, ghosts, and unindexed Master files."""
     opts = payload if isinstance(payload, dict) else {}
     editorial_arcade = bool(opts.get("editorial_arcade", True))
     plat_cfg = _normalize_platform_filter(opts.get("platforms"))
@@ -468,134 +545,46 @@ def run_audit_coverage(payload: dict | None = None) -> dict:
     )
     detail_cache: dict[int, dict] = {}
 
-    # 1. ROMs outside all RomM collections (compute arcade homonym coverage across full catalog)
-    collected_ids: set[int] = set()
-    for c in col_list:
-        collected_ids.update(int(x) for x in (c.get("rom_ids") or set()))
-
-    collected_arcade_fnames: set[str] = set()
-    if editorial_arcade:
-        for r in all_roms:
-            if int(r["id"]) in collected_ids:
-                pslug = (r.get("platform_slug") or "").strip().lower()
-                fn = (r.get("fs_name") or "").strip().lower()
-                if pslug in config.ARCADE_PLATFORMS_SET and fn:
-                    collected_arcade_fnames.add(fn)
-
-    no_collection: list[dict] = []
-    for r in scoped_roms:
-        rid = int(r["id"])
-        if rid in collected_ids:
-            continue
-        pslug = (r.get("platform_slug") or "").strip().lower()
-        fn = (r.get("fs_name") or "").strip().lower()
-        if editorial_arcade and pslug in config.ARCADE_PLATFORMS_SET and fn in collected_arcade_fnames:
-            continue
-        no_collection.append(r)
-
-    # 2. ROMs absent from all on-disk ROM projections
+    no_collection = _find_uncollected_roms(all_roms, scoped_roms, col_list, editorial_arcade)
     proj_inodes, proj_arc_fnames, proj_names = _collect_projected_inodes_and_arcade_fnames()
-    no_projection: list[dict] = []
-    if proj_names:
-        for r in scoped_roms:
-            if not _rom_is_projected(r, proj_inodes, proj_arc_fnames, editorial_arcade):
-                no_projection.append(r)
-
-    # 3. RomM ghost entries (flagged missing_from_fs or physically absent in ROMs/Master)
-    ghost_romm: list[dict] = []
-    for r in scoped_roms:
-        dp = catalog.rom_disk_path(r)
-        if bool(r.get("missing_from_fs")) or (r.get("has_file_on_disk") is False) or (not dp.exists()):
-            ghost_romm.append(r)
-
-    # 4. Files on disk under ROMs/Master not indexed in RomM (also respects platform filter)
-    indexed_paths: set[Path] = set()
-    indexed_dirs: set[Path] = set()
-    for r in all_roms:
-        dp = catalog.rom_disk_path(r)
-        if dp.exists():
-            try:
-                res = dp.resolve()
-                if res.is_dir():
-                    indexed_dirs.add(res)
-                else:
-                    indexed_paths.add(res)
-            except OSError:
-                pass
-
-    unindexed_lines: list[str] = []
-    if config.MASTER_DIR.is_dir():
-        master_resolved = config.MASTER_DIR.resolve()
-        for root, dirs, files in os.walk(master_resolved):
-            root_p = Path(root)
-            if root_p in indexed_dirs:
-                dirs[:] = []
-                continue
-            dirs[:] = sorted(
-                d for d in dirs
-                if not d.startswith(".") and d not in config.PROTECTED_DIRS
-            )
-            for fn in sorted(files):
-                fp = root_p / fn
-                if fs.is_junk_file(fp) or fn in config.PROTECTED_NAMES:
-                    continue
-                if fp.suffix.lower() in config.INVENTORY_IGNORE_EXTS:
-                    continue
-                try:
-                    fp_res = fp.resolve()
-                except OSError:
-                    continue
-                if fp_res in indexed_paths:
-                    continue
-                rel = fp_res.relative_to(master_resolved).as_posix()
-                parts = rel.split("/")
-                top_plat = parts[0] if len(parts) > 1 else ""
-                if plat_cfg and top_plat and not catalog.platform_in_step_a(top_plat, plat_cfg):
-                    continue
-                loc = "/".join(parts[:-1]) if len(parts) > 1 else "."
-                unindexed_lines.append(f"[{loc}] {parts[-1]}")
+    no_projection = (
+        [r for r in scoped_roms if not _rom_is_projected(r, proj_inodes, proj_arc_fnames, editorial_arcade)]
+        if proj_names
+        else []
+    )
+    ghost_romm = [
+        r for r in scoped_roms
+        if bool(r.get("missing_from_fs")) or (r.get("has_file_on_disk") is False) or (not catalog.rom_disk_path(r).exists())
+    ]
+    unindexed_lines = _find_unindexed_master_files(all_roms, plat_cfg)
 
     categories = [
         _make_category(
-            key="no_collection",
-            rom_list=no_collection,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Uncollected ROMs",
-            default_filename="audit-coverage-no-collection.txt",
+            key="no_collection", rom_list=no_collection, detail_cache=detail_cache,
+            default_collection_name="Audit - Uncollected ROMs", default_filename="audit-coverage-no-collection.txt",
             file_suffix=plat_suffix,
         ),
         _make_category(
-            key="no_projection",
-            rom_list=no_projection,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Unprojected ROMs",
-            default_filename="audit-coverage-no-projection.txt",
+            key="no_projection", rom_list=no_projection, detail_cache=detail_cache,
+            default_collection_name="Audit - Unprojected ROMs", default_filename="audit-coverage-no-projection.txt",
             file_suffix=plat_suffix,
         ),
         _make_category(
-            key="ghost_romm",
-            rom_list=ghost_romm,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - RomM Ghosts",
-            default_filename="audit-coverage-ghosts.txt",
+            key="ghost_romm", rom_list=ghost_romm, detail_cache=detail_cache,
+            default_collection_name="Audit - RomM Ghosts", default_filename="audit-coverage-ghosts.txt",
             file_suffix=plat_suffix,
         ),
         _make_category(
-            key="unindexed_disk",
-            rom_list=[],
-            detail_cache=detail_cache,
-            default_collection_name="",
-            default_filename="audit-coverage-unindexed-disk.txt",
-            file_suffix=plat_suffix,
-            display_lines=unindexed_lines,
+            key="unindexed_disk", rom_list=[], detail_cache=detail_cache,
+            default_collection_name="", default_filename="audit-coverage-unindexed-disk.txt",
+            file_suffix=plat_suffix, display_lines=unindexed_lines,
             txt_override=("\n".join(unindexed_lines) + "\n") if unindexed_lines else "",
             can_create_collection=False,
         ),
     ]
 
     logging_store.append_log(
-        "curation",
-        "INFO",
+        "curation", "INFO",
         f"Audit Coverage (plats={plat_suffix or 'all'}, editorial={editorial_arcade}): "
         f"no_coll={len(no_collection)}, no_proj={len(no_projection)}, ghosts={len(ghost_romm)}, unindexed={len(unindexed_lines)}",
     )
@@ -619,102 +608,64 @@ def _default_arcade_groups(discovered_sources: list[dict]) -> tuple[list[str], l
     return group_a, group_b
 
 
-def run_audit_arcade(payload: dict | None = None) -> dict:
-    """Compare two user-selected sets of real arcade subfolders (Set A vs Set B) plus ZIP/BIOS health."""
-    opts = payload if isinstance(payload, dict) else {}
-
-    all_roms = romm_client.fetch_all_roms()
-    detail_cache: dict[int, dict] = {}
-
-    discovered = catalog.discover_arcade_sources()
-    def_a, def_b = _default_arcade_groups(discovered)
-
-    raw_a = opts.get("sources_a")
-    raw_b = opts.get("sources_b")
-    sources_a = sorted({str(x).strip() for x in raw_a if str(x).strip()}) if isinstance(raw_a, list) else def_a
-    sources_b = sorted({str(x).strip() for x in raw_b if str(x).strip()}) if isinstance(raw_b, list) else def_b
-    set_a = set(sources_a)
-    set_b = set(sources_b)
-
-    arcade_roms = [
-        r for r in all_roms
-        if (r.get("platform_slug") or "").strip().lower() in config.ARCADE_PLATFORMS_SET
-    ]
-
-    roms_a = [r for r in arcade_roms if _rom_source_id(r) in set_a]
-    roms_b = [r for r in arcade_roms if _rom_source_id(r) in set_b]
-
-    fnames_a = {(r.get("fs_name") or "").strip().lower() for r in roms_a if r.get("fs_name")}
-    fnames_b = {(r.get("fs_name") or "").strip().lower() for r in roms_b if r.get("fs_name")}
-
-    titles_a: dict[str, list[dict]] = {}
-    titles_b: dict[str, list[dict]] = {}
-    for r in roms_a:
-        nt = _normalize_editorial_title(catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
+def _index_arcade_titles(roms: list[dict], detail_cache: dict[int, dict]) -> dict[str, list[dict]]:
+    """Index arcade ROMs by normalized Western title (length >= 3) for rename matching."""
+    out: dict[str, list[dict]] = {}
+    for r in roms:
+        nt = _normalize_editorial_title(
+            catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache),
+            strip_editions=False,
+        )
         if nt and len(nt) >= 3:
-            titles_a.setdefault(nt, []).append(r)
-    for r in roms_b:
-        nt = _normalize_editorial_title(catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
-        if nt and len(nt) >= 3:
-            titles_b.setdefault(nt, []).append(r)
+            out.setdefault(nt, []).append(r)
+    return out
 
-    # 1. Present in A, missing in B
-    a_minus_b: list[dict] = []
-    a_minus_b_lines: list[str] = []
-    for r in sorted(roms_a, key=lambda x: (_rom_loc(x), (x.get("fs_name") or "").lower())):
+
+def _diff_arcade_side(
+    src_roms: list[dict],
+    other_fnames: set[str],
+    other_titles: dict[str, list[dict]],
+    other_label: str,
+    detail_cache: dict[int, dict],
+) -> tuple[list[dict], list[str]]:
+    """Find ROMs present in `src_roms` whose `.zip` filename is absent from the opposite set, annotating probable renames."""
+    matched: list[dict] = []
+    lines: list[str] = []
+    for r in sorted(src_roms, key=lambda x: (_rom_loc(x), (x.get("fs_name") or "").lower())):
         fn = (r.get("fs_name") or "").strip().lower()
-        if fn in fnames_b:
+        if fn in other_fnames:
             continue
-        a_minus_b.append(r)
-        nt = _normalize_editorial_title(catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
-        alt_hits = titles_b.get(nt, []) if nt else []
-        note = ""
-        if alt_hits:
-            note = "probable rename in B: " + ", ".join(f"[{_rom_loc(h)}] {h.get('fs_name')}" for h in alt_hits[:2])
-        a_minus_b_lines.append(_format_audit_rom_line(r, detail_cache, suffix=note))
+        matched.append(r)
+        nt = _normalize_editorial_title(
+            catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache),
+            strip_editions=False,
+        )
+        alt_hits = other_titles.get(nt, []) if nt else []
+        note = (
+            f"probable rename in {other_label}: " + ", ".join(f"[{_rom_loc(h)}] {h.get('fs_name')}" for h in alt_hits[:2])
+            if alt_hits
+            else ""
+        )
+        lines.append(_format_audit_rom_line(r, detail_cache, suffix=note))
+    return matched, lines
 
-    # 2. Present in B, missing in A
-    b_minus_a: list[dict] = []
-    b_minus_a_lines: list[str] = []
-    for r in sorted(roms_b, key=lambda x: (_rom_loc(x), (x.get("fs_name") or "").lower())):
-        fn = (r.get("fs_name") or "").strip().lower()
-        if fn in fnames_a:
-            continue
-        b_minus_a.append(r)
-        nt = _normalize_editorial_title(catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
-        alt_hits = titles_a.get(nt, []) if nt else []
-        note = ""
-        if alt_hits:
-            note = "probable rename in A: " + ", ".join(f"[{_rom_loc(h)}] {h.get('fs_name')}" for h in alt_hits[:2])
-        b_minus_a_lines.append(_format_audit_rom_line(r, detail_cache, suffix=note))
 
-    # 3. Common to both Set A and Set B by .zip filename
-    b_by_fn: dict[str, list[dict]] = {}
-    for r in roms_b:
-        fn = (r.get("fs_name") or "").strip().lower()
-        if fn:
-            b_by_fn.setdefault(fn, []).append(r)
-
-    a_and_b: list[dict] = []
-    a_and_b_lines: list[str] = []
-    for r in sorted(roms_a, key=lambda x: (_rom_loc(x), (x.get("fs_name") or "").lower())):
-        fn = (r.get("fs_name") or "").strip().lower()
-        if fn not in fnames_b:
-            continue
-        a_and_b.append(r)
-        b_locs = sorted({_rom_loc(x) for x in b_by_fn.get(fn, [])})
-        a_and_b_lines.append(_format_audit_rom_line(r, detail_cache, suffix=f"also in B: {', '.join(b_locs)}"))
-
-    # 4. Probable renames between Set A and Set B (same normalized Western title, different .zip)
-    rename_roms: list[dict] = []
-    rename_lines: list[str] = []
+def _detect_arcade_renames_and_mismatches(
+    roms_a: list[dict],
+    roms_b: list[dict],
+    fnames_a: set[str],
+    fnames_b: set[str],
+    titles_a: dict[str, list[dict]],
+    titles_b: dict[str, list[dict]],
+    b_by_fn: dict[str, list[dict]],
+    detail_cache: dict[int, dict],
+) -> tuple[list[dict], list[str], list[dict], list[str]]:
+    """Detect probable `.zip` renames and subfolder category mismatches (e.g. `arcade` vs `cps1`) between Set A and B."""
+    rename_roms, rename_lines = [], []
     rename_seen: set[int] = set()
     for nt in sorted(set(titles_a.keys()) & set(titles_b.keys())):
-        grp_a = titles_a[nt]
-        grp_b = titles_b[nt]
-        fn_a = {(r.get("fs_name") or "").strip().lower() for r in grp_a}
-        fn_b = {(r.get("fs_name") or "").strip().lower() for r in grp_b}
-        if fn_a == fn_b:
+        grp_a, grp_b = titles_a[nt], titles_b[nt]
+        if {(r.get("fs_name") or "").strip().lower() for r in grp_a} == {(r.get("fs_name") or "").strip().lower() for r in grp_b}:
             continue
         rename_lines.append(f"# === {nt} ===")
         for tag, grp in (("A", grp_a), ("B", grp_b)):
@@ -725,8 +676,8 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
                     rename_seen.add(rid)
                     rename_roms.append(r)
 
-    # 5. Subfolder category mismatches between Set A and Set B (e.g. arcade vs cps1)
     def _norm_arcade_cat(r: dict) -> str:
+        """Normalize an arcade ROM's subfolder/platform into a comparable system category (e.g. cps1, neogeo)."""
         pslug = (r.get("platform_slug") or "").strip().lower()
         sub = catalog.extract_subfolder(r).lower()
         if pslug in ("neogeomvs", "neogeoaes"):
@@ -741,8 +692,7 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
         if fn:
             a_by_fn.setdefault(fn, []).append(r)
 
-    misaligned_roms: list[dict] = []
-    misaligned_lines: list[str] = []
+    misaligned_roms, misaligned_lines = [], []
     misaligned_seen: set[int] = set()
     for fn in sorted(fnames_a & fnames_b):
         comb = a_by_fn.get(fn, []) + b_by_fn.get(fn, [])
@@ -758,15 +708,15 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
                 misaligned_roms.append(r)
                 misaligned_lines.append(_format_audit_rom_line(r, detail_cache))
 
-    # 6. Stray arcade BIOS & ZIP central-directory health across (Set A U Set B)
-    union_map: dict[int, dict] = {}
-    for r in roms_a + roms_b:
-        if r.get("id") is not None:
-            union_map[int(r["id"])] = r
+    return rename_roms, rename_lines, misaligned_roms, misaligned_lines
+
+
+def _audit_arcade_zip_health(roms_a: list[dict], roms_b: list[dict], detail_cache: dict[int, dict]) -> tuple[list[dict], list[str]]:
+    """Inspect arcade archives across (Set A ∪ Set B) for stray BIOS zips, corrupt headers, or suspiciously tiny files."""
+    union_map = {int(r["id"]): r for r in (roms_a + roms_b) if r.get("id") is not None}
     union_roms = sorted(union_map.values(), key=lambda x: (_rom_loc(x), (x.get("fs_name") or "").lower()))
 
-    health_lines: list[str] = []
-    health_roms: list[dict] = []
+    health_roms, health_lines = [], []
     for r in union_roms:
         fn = (r.get("fs_name") or "").strip().lower()
         dp = catalog.rom_disk_path(r)
@@ -796,84 +746,200 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
         if issue:
             health_lines.append(_format_audit_rom_line(r, detail_cache, suffix=issue))
             health_roms.append(r)
+    return health_roms, health_lines
+
+
+def run_audit_arcade(payload: dict | None = None) -> dict:
+    """Compare two user-selected sets of real arcade subfolders (Set A vs Set B) plus ZIP/BIOS health."""
+    opts = payload if isinstance(payload, dict) else {}
+    all_roms = romm_client.fetch_all_roms()
+    detail_cache: dict[int, dict] = {}
+
+    discovered = catalog.discover_arcade_sources()
+    def_a, def_b = _default_arcade_groups(discovered)
+    raw_a, raw_b = opts.get("sources_a"), opts.get("sources_b")
+    sources_a = sorted({str(x).strip() for x in raw_a if str(x).strip()}) if isinstance(raw_a, list) else def_a
+    sources_b = sorted({str(x).strip() for x in raw_b if str(x).strip()}) if isinstance(raw_b, list) else def_b
+    set_a, set_b = set(sources_a), set(sources_b)
+
+    arcade_roms = [r for r in all_roms if (r.get("platform_slug") or "").strip().lower() in config.ARCADE_PLATFORMS_SET]
+    roms_a = [r for r in arcade_roms if _rom_source_id(r) in set_a]
+    roms_b = [r for r in arcade_roms if _rom_source_id(r) in set_b]
+    fnames_a = {(r.get("fs_name") or "").strip().lower() for r in roms_a if r.get("fs_name")}
+    fnames_b = {(r.get("fs_name") or "").strip().lower() for r in roms_b if r.get("fs_name")}
+    titles_a = _index_arcade_titles(roms_a, detail_cache)
+    titles_b = _index_arcade_titles(roms_b, detail_cache)
+
+    a_minus_b, a_minus_b_lines = _diff_arcade_side(roms_a, fnames_b, titles_b, "B", detail_cache)
+    b_minus_a, b_minus_a_lines = _diff_arcade_side(roms_b, fnames_a, titles_a, "A", detail_cache)
+
+    b_by_fn: dict[str, list[dict]] = {}
+    for r in roms_b:
+        fn = (r.get("fs_name") or "").strip().lower()
+        if fn:
+            b_by_fn.setdefault(fn, []).append(r)
+
+    a_and_b, a_and_b_lines = [], []
+    for r in sorted(roms_a, key=lambda x: (_rom_loc(x), (x.get("fs_name") or "").lower())):
+        fn = (r.get("fs_name") or "").strip().lower()
+        if fn in fnames_b:
+            a_and_b.append(r)
+            b_locs = sorted({_rom_loc(x) for x in b_by_fn.get(fn, [])})
+            a_and_b_lines.append(_format_audit_rom_line(r, detail_cache, suffix=f"also in B: {', '.join(b_locs)}"))
+
+    rename_roms, rename_lines, misaligned_roms, misaligned_lines = _detect_arcade_renames_and_mismatches(
+        roms_a, roms_b, fnames_a, fnames_b, titles_a, titles_b, b_by_fn, detail_cache
+    )
+    health_roms, health_lines = _audit_arcade_zip_health(roms_a, roms_b, detail_cache)
 
     categories = [
-        _make_category(
-            key="a_minus_b",
-            rom_list=a_minus_b,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Arcade A missing in B",
-            default_filename="audit-arcade-a-minus-b.txt",
-            display_lines=a_minus_b_lines,
-        ),
-        _make_category(
-            key="b_minus_a",
-            rom_list=b_minus_a,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Arcade B missing in A",
-            default_filename="audit-arcade-b-minus-a.txt",
-            display_lines=b_minus_a_lines,
-        ),
-        _make_category(
-            key="a_and_b",
-            rom_list=a_and_b,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Arcade Common A and B",
-            default_filename="audit-arcade-common-a-b.txt",
-            display_lines=a_and_b_lines,
-        ),
-        _make_category(
-            key="probable_renames",
-            rom_list=rename_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Arcade Probable Renames",
-            default_filename="audit-arcade-probable-renames.txt",
-            display_lines=rename_lines,
-            txt_override=("\n".join(rename_lines) + "\n") if rename_lines else "",
-        ),
-        _make_category(
-            key="subfolder_mismatch",
-            rom_list=misaligned_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Arcade Folder Mismatches",
-            default_filename="audit-arcade-subfolder-mismatch.txt",
-            display_lines=misaligned_lines,
-            txt_override=("\n".join(misaligned_lines) + "\n") if misaligned_lines else "",
-        ),
-        _make_category(
-            key="bios_and_zip_health",
-            rom_list=health_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Arcade ZIP Health",
-            default_filename="audit-arcade-zip-health.txt",
-            display_lines=health_lines,
-        ),
+        _make_category(key="a_minus_b", rom_list=a_minus_b, detail_cache=detail_cache, default_collection_name="Audit - Arcade A missing in B", default_filename="audit-arcade-a-minus-b.txt", display_lines=a_minus_b_lines),
+        _make_category(key="b_minus_a", rom_list=b_minus_a, detail_cache=detail_cache, default_collection_name="Audit - Arcade B missing in A", default_filename="audit-arcade-b-minus-a.txt", display_lines=b_minus_a_lines),
+        _make_category(key="a_and_b", rom_list=a_and_b, detail_cache=detail_cache, default_collection_name="Audit - Arcade Common A and B", default_filename="audit-arcade-common-a-b.txt", display_lines=a_and_b_lines),
+        _make_category(key="probable_renames", rom_list=rename_roms, detail_cache=detail_cache, default_collection_name="Audit - Arcade Probable Renames", default_filename="audit-arcade-probable-renames.txt", display_lines=rename_lines, txt_override=("\n".join(rename_lines) + "\n") if rename_lines else ""),
+        _make_category(key="subfolder_mismatch", rom_list=misaligned_roms, detail_cache=detail_cache, default_collection_name="Audit - Arcade Folder Mismatches", default_filename="audit-arcade-subfolder-mismatch.txt", display_lines=misaligned_lines, txt_override=("\n".join(misaligned_lines) + "\n") if misaligned_lines else ""),
+        _make_category(key="bios_and_zip_health", rom_list=health_roms, detail_cache=detail_cache, default_collection_name="Audit - Arcade ZIP Health", default_filename="audit-arcade-zip-health.txt", display_lines=health_lines),
     ]
 
     logging_store.append_log(
-        "curation",
-        "INFO",
+        "curation", "INFO",
         f"Audit Arcade (A={len(roms_a)}, B={len(roms_b)}): "
         f"A\\B={len(a_minus_b)}, B\\A={len(b_minus_a)}, A&B={len(a_and_b)}, renames={len(rename_roms)}, health={len(health_roms)}",
     )
     return {
-        "ok": True,
-        "tool": "arcade",
-        "sources_a": sources_a,
-        "sources_b": sources_b,
+        "ok": True, "tool": "arcade",
+        "sources_a": sources_a, "sources_b": sources_b,
         "labels_a": [_short_source_label(s) for s in sources_a],
         "labels_b": [_short_source_label(s) for s in sources_b],
         "counts": {"group_a": len(roms_a), "group_b": len(roms_b)},
-        "categories": categories,
-        "warnings": [],
+        "categories": categories, "warnings": [],
     }
 
 
 # ---------- Audit 3: Unified Duplicates (Intra-Platform, Patch/Hack, Arcade Internal, Cross-Platform) ----------
 
+def _detect_intra_platform_duplicates(
+    scoped_roms: list[dict],
+    detect_patch_pairs: bool,
+    detail_cache: dict[int, dict],
+) -> tuple[tuple[list[dict], list[str], list[str], int], tuple[list[dict], list[str], list[str], int]]:
+    """Group non-arcade intra-platform duplicates into (language/region variants) vs (original + patch/hack pairs)."""
+    by_plat_base: dict[tuple[str, str], list[dict]] = {}
+    for r in scoped_roms:
+        pslug = (r.get("platform_slug") or "").strip().lower()
+        if not pslug or pslug in config.ARCADE_PLATFORMS_SET:
+            continue
+        raw_base = (r.get("fs_name_no_tags") or "").strip() or catalog.resolve_game_title(
+            r, western_only=True, detail_cache=detail_cache
+        )
+        key = _normalize_editorial_title(raw_base, strip_editions=False, strip_patches=detect_patch_pairs)
+        if key and len(key) >= 3:
+            by_plat_base.setdefault((pslug, key), []).append(r)
+
+    lang_reg_roms, lang_reg_lines, lang_reg_txt, lang_reg_clusters = [], [], [], 0
+    patch_roms, patch_lines, patch_txt, patch_clusters = [], [], [], 0
+
+    for (pslug, key), grp in sorted(by_plat_base.items()):
+        if len(grp) < 2:
+            continue
+        # Skip multi-disc sets whose filenames only differ by `(Disc 1)` / `(Disc 2)` tags
+        if len([r for r in grp if _DISC_TAG_RE.search(r.get("fs_name") or "")]) == len(grp):
+            continue
+
+        ordered_grp = sorted(grp, key=lambda x: (x.get("fs_name") or "").lower())
+        hdr = f"# === [{pslug}] {key} ({len(ordered_grp)} files) ==="
+        if any(_has_patch_or_hack_marker(r) for r in grp) and detect_patch_pairs:
+            patch_clusters += 1
+            patch_lines.append(hdr)
+            patch_txt.append(hdr)
+            for r in ordered_grp:
+                tag_note = _describe_variant_tags(r)
+                kind_lbl = "patch/hack" if _has_patch_or_hack_marker(r) else "base"
+                patch_lines.append(_format_audit_rom_line(r, detail_cache, suffix=f"{kind_lbl} · {tag_note}" if tag_note else kind_lbl))
+                patch_txt.append(_format_audit_rom_line(r, detail_cache))
+                patch_roms.append(r)
+        else:
+            lang_reg_clusters += 1
+            lang_reg_lines.append(hdr)
+            lang_reg_txt.append(hdr)
+            for r in ordered_grp:
+                lang_reg_lines.append(_format_audit_rom_line(r, detail_cache, suffix=_describe_variant_tags(r)))
+                lang_reg_txt.append(_format_audit_rom_line(r, detail_cache))
+                lang_reg_roms.append(r)
+
+    return (lang_reg_roms, lang_reg_lines, lang_reg_txt, lang_reg_clusters), (patch_roms, patch_lines, patch_txt, patch_clusters)
+
+
+def _detect_arcade_internal_and_cross_duplicates(
+    scoped_roms: list[dict],
+    rom_colls: dict[int, list[str]],
+    strip_editions: bool,
+    detect_patch_pairs: bool,
+    compare_arcade_vs_console: bool,
+    detail_cache: dict[int, dict],
+) -> tuple[tuple[list[dict], list[str], list[str], int], tuple[list[dict], list[str], list[str], int]]:
+    """Find same-platform arcade subfolder duplicates and cross-platform ports (never opposing arcade emulators)."""
+    arc_by_plat_fn: dict[tuple[str, str], list[dict]] = {}
+    for r in scoped_roms:
+        pslug = (r.get("platform_slug") or "").strip().lower()
+        fn = (r.get("fs_name") or "").strip().lower()
+        if pslug in config.ARCADE_PLATFORMS_SET and fn:
+            arc_by_plat_fn.setdefault((pslug, fn), []).append(r)
+
+    arc_roms, arc_lines, arc_txt, arc_clusters = [], [], [], 0
+    for (pslug, fn), grp in sorted(arc_by_plat_fn.items()):
+        if len(grp) < 2:
+            continue
+        arc_clusters += 1
+        hdr = f"# === [{pslug}] {fn} ({len(grp)} copies in same platform) ==="
+        arc_lines.append(hdr)
+        arc_txt.append(hdr)
+        for r in sorted(grp, key=lambda x: _rom_loc(x)):
+            line = _format_audit_rom_line(r, detail_cache)
+            arc_lines.append(line)
+            arc_txt.append(line)
+            arc_roms.append(r)
+
+    cross_groups: dict[str, list[dict]] = {}
+    for r in scoped_roms:
+        pslug = (r.get("platform_slug") or "").strip().lower()
+        if pslug in config.ARCADE_PLATFORMS_SET and not compare_arcade_vs_console:
+            continue
+        title = catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache)
+        key = _normalize_editorial_title(title, strip_editions=strip_editions, strip_patches=detect_patch_pairs)
+        if key and len(key) >= 3:
+            cross_groups.setdefault(key, []).append(r)
+
+    cross_roms, cross_lines, cross_txt, cross_clusters = [], [], [], 0
+    for _, grp in sorted(cross_groups.items()):
+        # Collapse all arcade emulators into one logical 'arcade' bucket so FBA vs FBNeo is never flagged as a port
+        buckets = {
+            "arcade" if (r.get("platform_slug") or "").strip().lower() in config.ARCADE_PLATFORMS_SET
+            else (r.get("platform_slug") or "").strip().lower()
+            for r in grp
+        }
+        if len(buckets) < 2:
+            continue
+        deduped_grp = catalog.dedupe_arcade_editorial(grp) if compare_arcade_vs_console else grp
+        cross_clusters += 1
+        sample_title = catalog.resolve_game_title(deduped_grp[0], western_only=True, detail_cache=detail_cache)
+        plats_disp = sorted({(r.get("platform_slug") or "").strip().lower() for r in deduped_grp})
+        hdr = f"# === {sample_title} ({len(plats_disp)} platforms: {', '.join(plats_disp)}) ==="
+        cross_lines.append(hdr)
+        cross_txt.append(hdr)
+        for r in sorted(deduped_grp, key=lambda x: ((x.get("platform_slug") or "").lower(), (x.get("fs_name") or "").lower())):
+            col_names = sorted(rom_colls.get(int(r["id"]), []))
+            col_note = f"collections: {', '.join(col_names)}" if col_names else "no collection"
+            sz_note = _fmt_size_mb(int(r.get("fs_size_bytes") or 0))
+            cross_lines.append(_format_audit_rom_line(r, detail_cache, suffix=f"{sz_note} · {col_note}"))
+            cross_txt.append(_format_audit_rom_line(r, detail_cache))
+            cross_roms.append(r)
+
+    return (arc_roms, arc_lines, arc_txt, arc_clusters), (cross_roms, cross_lines, cross_txt, cross_clusters)
+
+
 def run_audit_duplicates(payload: dict | None = None) -> dict:
-    """Unified duplicates audit covering languages/regions/revisions, No-Intro patch/hack pairs,
-    same-platform arcade subfolder duplicates, and cross-platform ports (never opposing arcade emulators)."""
+    """Unified duplicates audit covering languages/regions/revisions, patch/hack pairs, arcade internals, and ports."""
     opts = payload if isinstance(payload, dict) else {}
     collection_ref = str(opts.get("collection_ref") or "").strip()
     strip_editions = bool(opts.get("strip_editions", True))
@@ -885,10 +951,7 @@ def run_audit_duplicates(payload: dict | None = None) -> dict:
     col_list, warnings = romm_client.fetch_collections(with_rom_ids=True)
     scoped_roms, scope_col = _resolve_collection_scope(collection_ref, all_roms, col_list)
     if plat_cfg is not None:
-        scoped_roms = [
-            r for r in scoped_roms
-            if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)
-        ]
+        scoped_roms = [r for r in scoped_roms if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)]
 
     detail_cache: dict[int, dict] = {}
     rom_colls: dict[int, list[str]] = {}
@@ -897,200 +960,30 @@ def run_audit_duplicates(payload: dict | None = None) -> dict:
         for rid in (c.get("rom_ids") or set()):
             rom_colls.setdefault(int(rid), []).append(cname)
 
-    # 1 & 2. Intra-platform non-arcade duplicates:
-    #        split cleanly into (a) languages/regions/revisions vs (b) original + [T-En]/[Hack] pairs
-    by_plat_base: dict[tuple[str, str], list[dict]] = {}
-    for r in scoped_roms:
-        pslug = (r.get("platform_slug") or "").strip().lower()
-        if not pslug or pslug in config.ARCADE_PLATFORMS_SET:
-            continue
-        raw_base = (r.get("fs_name_no_tags") or "").strip() or catalog.resolve_game_title(
-            r, western_only=True, detail_cache=detail_cache
-        )
-        key = _normalize_editorial_title(
-            raw_base,
-            strip_editions=False,
-            strip_patches=detect_patch_pairs,
-        )
-        if key and len(key) >= 3:
-            by_plat_base.setdefault((pslug, key), []).append(r)
-
-    lang_reg_roms: list[dict] = []
-    lang_reg_lines: list[str] = []
-    lang_reg_txt: list[str] = []
-    lang_reg_clusters = 0
-
-    patch_roms: list[dict] = []
-    patch_lines: list[str] = []
-    patch_txt: list[str] = []
-    patch_clusters = 0
-
-    for (pslug, key), grp in sorted(by_plat_base.items()):
-        if len(grp) < 2:
-            continue
-        disc_tagged = [r for r in grp if _DISC_TAG_RE.search(r.get("fs_name") or "")]
-        if len(disc_tagged) == len(grp):
-            continue
-
-        has_patch = any(_has_patch_or_hack_marker(r) for r in grp)
-        ordered_grp = sorted(grp, key=lambda x: (x.get("fs_name") or "").lower())
-        hdr = f"# === [{pslug}] {key} ({len(ordered_grp)} files) ==="
-
-        if has_patch and detect_patch_pairs:
-            patch_clusters += 1
-            patch_lines.append(hdr)
-            patch_txt.append(hdr)
-            for r in ordered_grp:
-                tag_note = _describe_variant_tags(r)
-                kind_lbl = "patch/hack" if _has_patch_or_hack_marker(r) else "base"
-                note = f"{kind_lbl} · {tag_note}" if tag_note else kind_lbl
-                patch_lines.append(_format_audit_rom_line(r, detail_cache, suffix=note))
-                patch_txt.append(_format_audit_rom_line(r, detail_cache))
-                patch_roms.append(r)
-        else:
-            lang_reg_clusters += 1
-            lang_reg_lines.append(hdr)
-            lang_reg_txt.append(hdr)
-            for r in ordered_grp:
-                tag_note = _describe_variant_tags(r)
-                lang_reg_lines.append(_format_audit_rom_line(r, detail_cache, suffix=tag_note))
-                lang_reg_txt.append(_format_audit_rom_line(r, detail_cache))
-                lang_reg_roms.append(r)
-
-    # 3. Same-platform arcade duplicates ONLY:
-    #    a .zip duplicated across 2+ subfolders inside the SAME arcade platform
-    #    (e.g. forgotten copy in fbneo/arcade AND fbneo/cps1). Never compares FBA vs FBNeo.
-    arcade_scoped = [
-        r for r in scoped_roms
-        if (r.get("platform_slug") or "").strip().lower() in config.ARCADE_PLATFORMS_SET
-    ]
-    arc_by_plat_fn: dict[tuple[str, str], list[dict]] = {}
-    for r in arcade_scoped:
-        pslug = (r.get("platform_slug") or "").strip().lower()
-        fn = (r.get("fs_name") or "").strip().lower()
-        if pslug and fn:
-            arc_by_plat_fn.setdefault((pslug, fn), []).append(r)
-
-    arc_int_roms: list[dict] = []
-    arc_int_lines: list[str] = []
-    arc_int_txt: list[str] = []
-    arc_int_clusters = 0
-
-    for (pslug, fn), grp in sorted(arc_by_plat_fn.items()):
-        if len(grp) < 2:
-            continue
-        arc_int_clusters += 1
-        hdr = f"# === [{pslug}] {fn} ({len(grp)} copies in same platform) ==="
-        arc_int_lines.append(hdr)
-        arc_int_txt.append(hdr)
-        for r in sorted(grp, key=lambda x: _rom_loc(x)):
-            arc_int_lines.append(_format_audit_rom_line(r, detail_cache))
-            arc_int_txt.append(_format_audit_rom_line(r, detail_cache))
-            arc_int_roms.append(r)
-
-    # 4. Cross-platform editorial duplicates (ports & remakes):
-    #    Arcade platforms are NEVER compared against each other (all arcade maps to one bucket 'arcade').
-    cross_groups: dict[str, list[dict]] = {}
-    for r in scoped_roms:
-        pslug = (r.get("platform_slug") or "").strip().lower()
-        is_arc = pslug in config.ARCADE_PLATFORMS_SET
-        if is_arc and not compare_arcade_vs_console:
-            continue
-        title = catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache)
-        key = _normalize_editorial_title(title, strip_editions=strip_editions, strip_patches=detect_patch_pairs)
-        if key and len(key) >= 3:
-            cross_groups.setdefault(key, []).append(r)
-
-    cross_roms: list[dict] = []
-    cross_lines: list[str] = []
-    cross_txt: list[str] = []
-    cross_clusters = 0
-
-    for key, grp in sorted(cross_groups.items()):
-        buckets = sorted({
-            "arcade" if (r.get("platform_slug") or "").strip().lower() in config.ARCADE_PLATFORMS_SET
-            else (r.get("platform_slug") or "").strip().lower()
-            for r in grp
-        })
-        if len(buckets) < 2:
-            continue
-        deduped_grp = catalog.dedupe_arcade_editorial(grp) if compare_arcade_vs_console else grp
-        cross_clusters += 1
-        sample_title = catalog.resolve_game_title(deduped_grp[0], western_only=True, detail_cache=detail_cache)
-        plats_disp = sorted({(r.get("platform_slug") or "").strip().lower() for r in deduped_grp})
-        hdr = f"# === {sample_title} ({len(plats_disp)} platforms: {', '.join(plats_disp)}) ==="
-        cross_lines.append(hdr)
-        cross_txt.append(hdr)
-        for r in sorted(deduped_grp, key=lambda x: ((x.get("platform_slug") or "").lower(), (x.get("fs_name") or "").lower())):
-            rid = int(r["id"])
-            col_names = sorted(rom_colls.get(rid, []))
-            col_note = f"collections: {', '.join(col_names)}" if col_names else "no collection"
-            sz_note = _fmt_size_mb(int(r.get("fs_size_bytes") or 0))
-            cross_lines.append(_format_audit_rom_line(r, detail_cache, suffix=f"{sz_note} · {col_note}"))
-            cross_txt.append(_format_audit_rom_line(r, detail_cache))
-            cross_roms.append(r)
+    (lang_roms, lang_lines, lang_txt, lang_c), (patch_roms, patch_lines, patch_txt, patch_c) = _detect_intra_platform_duplicates(
+        scoped_roms, detect_patch_pairs, detail_cache
+    )
+    (arc_roms, arc_lines, arc_txt, arc_c), (cross_roms, cross_lines, cross_txt, cross_c) = _detect_arcade_internal_and_cross_duplicates(
+        scoped_roms, rom_colls, strip_editions, detect_patch_pairs, compare_arcade_vs_console, detail_cache
+    )
 
     categories = [
-        _make_category(
-            key="intra_lang_region",
-            rom_list=lang_reg_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Language and Region Duplicates",
-            default_filename="audit-duplicates-languages-regions.txt",
-            scope_col=scope_col,
-            display_lines=lang_reg_lines,
-            txt_override=("\n".join(lang_reg_txt) + "\n") if lang_reg_txt else "",
-            extra={"cluster_count": lang_reg_clusters},
-        ),
-        _make_category(
-            key="intra_patch_hack",
-            rom_list=patch_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Original and Patch-Hack Pairs",
-            default_filename="audit-duplicates-patches-hacks.txt",
-            scope_col=scope_col,
-            display_lines=patch_lines,
-            txt_override=("\n".join(patch_txt) + "\n") if patch_txt else "",
-            extra={"cluster_count": patch_clusters},
-        ),
-        _make_category(
-            key="arcade_internal",
-            rom_list=arc_int_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Arcade Internal Duplicates",
-            default_filename="audit-duplicates-arcade-internal.txt",
-            scope_col=scope_col,
-            display_lines=arc_int_lines,
-            txt_override=("\n".join(arc_int_txt) + "\n") if arc_int_txt else "",
-            extra={"cluster_count": arc_int_clusters},
-        ),
-        _make_category(
-            key="cross_platform",
-            rom_list=cross_roms,
-            detail_cache=detail_cache,
-            default_collection_name="Audit - Cross-Platform Ports",
-            default_filename="audit-duplicates-cross-platform.txt",
-            scope_col=scope_col,
-            display_lines=cross_lines,
-            txt_override=("\n".join(cross_txt) + "\n") if cross_txt else "",
-            extra={"cluster_count": cross_clusters},
-        ),
+        _make_category(key="intra_lang_region", rom_list=lang_roms, detail_cache=detail_cache, default_collection_name="Audit - Language and Region Duplicates", default_filename="audit-duplicates-languages-regions.txt", scope_col=scope_col, display_lines=lang_lines, txt_override=("\n".join(lang_txt) + "\n") if lang_txt else "", extra={"cluster_count": lang_c}),
+        _make_category(key="intra_patch_hack", rom_list=patch_roms, detail_cache=detail_cache, default_collection_name="Audit - Original and Patch-Hack Pairs", default_filename="audit-duplicates-patches-hacks.txt", scope_col=scope_col, display_lines=patch_lines, txt_override=("\n".join(patch_txt) + "\n") if patch_txt else "", extra={"cluster_count": patch_c}),
+        _make_category(key="arcade_internal", rom_list=arc_roms, detail_cache=detail_cache, default_collection_name="Audit - Arcade Internal Duplicates", default_filename="audit-duplicates-arcade-internal.txt", scope_col=scope_col, display_lines=arc_lines, txt_override=("\n".join(arc_txt) + "\n") if arc_txt else "", extra={"cluster_count": arc_c}),
+        _make_category(key="cross_platform", rom_list=cross_roms, detail_cache=detail_cache, default_collection_name="Audit - Cross-Platform Ports", default_filename="audit-duplicates-cross-platform.txt", scope_col=scope_col, display_lines=cross_lines, txt_override=("\n".join(cross_txt) + "\n") if cross_txt else "", extra={"cluster_count": cross_c}),
     ]
 
     logging_store.append_log(
-        "curation",
-        "INFO",
+        "curation", "INFO",
         f"Audit Duplicates (col={scope_col['name'] if scope_col else 'all'}): "
-        f"lang_reg={lang_reg_clusters}g/{len(lang_reg_roms)}r, patches={patch_clusters}g/{len(patch_roms)}r, "
-        f"arc_int={arc_int_clusters}g/{len(arc_int_roms)}r, cross={cross_clusters}g/{len(cross_roms)}r",
+        f"lang_reg={lang_c}g/{len(lang_roms)}r, patches={patch_c}g/{len(patch_roms)}r, "
+        f"arc_int={arc_c}g/{len(arc_roms)}r, cross={cross_c}g/{len(cross_roms)}r",
     )
     return {
-        "ok": True,
-        "tool": "duplicates",
+        "ok": True, "tool": "duplicates",
         "scope_collection": scope_col["name"] if scope_col else "",
-        "total_roms": len(scoped_roms),
-        "categories": categories,
-        "warnings": warnings,
+        "total_roms": len(scoped_roms), "categories": categories, "warnings": warnings,
     }
 
 

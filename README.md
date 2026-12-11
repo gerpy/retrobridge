@@ -6,16 +6,16 @@ RetroBridge is a lightweight, database-free, Dockerized Web UI and CLI companion
 
 ![RetroBridge Web UI demo showing RomM projection presets, SFTP deployment, OS mappings, and curation audits](docs/assets/retrobridge-demo.gif)
 
-> **Looking for the full manual?** Read the **[User Guide (English)](src/docs/HELP_en.md)** for detailed tab-by-tab instructions, RomM `5.5+` arcade `config.yml` setup, SFTP/Tailscale hardening, and storage internals. Also available in **[Français](src/docs/HELP_fr.md)** and **[Español](src/docs/HELP_es.md)** (and directly inside the Web UI **Help** tab).
+> **Looking for the full manual?** Read the **[User Guide (English)](src/docs/HELP-en.md)** for detailed tab-by-tab instructions, RomM `5.5+` arcade `config.yml` setup, SFTP/Tailscale hardening, and storage internals. Also available in **[Français](src/docs/HELP-fr.md)** and **[Español](src/docs/HELP-es.md)** (and directly inside the Web UI **Help** tab).
 
 ---
 
 ## Key Features
 
-- **Zero-Copy ROM Projections (Hardlinks):** Builds per-console folder trees under `ROMs/Projections/<Target>` using filesystem hardlinks (`os.link()`), so games take **zero extra disk space**. Supports multi-disc `.m3u` layouts, RomM `5.5+` arcade subfolder routing (`fbneo`, `fba`, `mame`, `neogeomvs`), boolean collection filters (`OR` blocks of `AND / NOT` conditions), and protected folder packs (`/data/protected-dirs.txt`).
+- **Zero-Copy ROM Projections (Hardlinks):** Builds per-console folder trees under `ROMs/Projections/<Target>` using filesystem hardlinks (`os.link()`), so games take **zero extra disk space**. Supports multi-disc `.m3u` layouts, RomM `5.5+` arcade subfolder routing (`fbneo`, `fba`, `mame`, `neogeomvs`), boolean collection filters (`OR` blocks of `AND / NOT` conditions), and per-pack protected folders (`/data/protected-dirs/*.conf`).
 - **MD5-Verified BIOS Projections (API Copies):** Downloads firmwares directly from RomM's API into `BIOS/Projections/<Target>` as verified copies (BIOS files are **copied, not hardlinked**, leaving `BIOS/Master` untouched). Caches checksums in `.retrobridge-bios-manifest.json`, routes OS-specific subfolders, and supports per-file renames (`slug/file`) and exclusions (`-`).
 - **Incremental SFTP Push Deployment (`rclone`):** Syncs projected ROM or BIOS folders to Linux and Android handhelds with dual **LAN / Tailscale WAN** endpoints, live progress tracking, 3-layer case-insensitive exclusions (preserving console artwork, gamelists, saves, and native OS folders), dry-run deletion warnings, safe `rclone copy` defaults for BIOS, and obscured local secrets (`/data/deploy-secrets.json`).
-- **7 Bundled OS Mapping Profiles (Editable & Update-Safe):** Ships ready-to-use ROM and BIOS mapping tables for `ES-DE / RetroArch`, `Spruce OS`, `OnionOS`, `muOS`, `KNULLI / Batocera`, `ArkOS / ROCKNIX`, and `MinUI / NextUI`. Bundled defaults in `src/defaults/mappings/` are seeded once into `/data/mappings/` via `.seeded.json`, so `git pull` never overwrites your edits or restores deleted tables — with a one-click **Restore default** button in the UI.
+- **7 Bundled OS Profiles (Per-File, Editable & Update-Safe):** Ships independent files for `ES-DE / RetroArch`, `Spruce OS`, `OnionOS`, `muOS`, `KNULLI / Batocera`, `ArkOS / ROCKNIX`, and `MinUI / NextUI` across mappings (`src/defaults/mappings/*.tsv`), protected folder packs (`src/defaults/protected-dirs/*.conf`), and SFTP exclusion templates (`src/defaults/deploy-templates/*.conf`). Each directory is seeded once into `/data/` via `.seeded.json` so `git pull` never overwrites your edits or resurrects deleted files, and custom user files can be dropped in freely.
 - **Collection Tools & Read-Only Curation Audits:** Export readable `.txt` or `.tsv` ROM lists, build new RomM manual collections from nested set operations (`AND / OR / NOT`), import strict `[platform]` text lists (zero ghost ROMs, strictly additive `POST`-only API calls), and run 4 read-only audits (**Coverage & Orphans**, **Modular Arcade Parity A vs B**, **Unified Duplicates**, **Catalog Hygiene**).
 - **Reliability, Health Audit & CLI:** Single-job concurrency lock, automatic reconnection after browser refresh, 8-point Health Audit, persistent rotating logs (`/data/retrobridge.log`), multilingual Web UI (`EN / ES / FR`), and `/scripts/project.py` CLI for SSH or cron automation.
 
@@ -36,7 +36,7 @@ RetroBridge is a lightweight, database-free, Dockerized Web UI and CLI companion
   - Optional scope: `collections.write` (only needed to create new collections from the Tools & Audit tabs)
 - **Shared Filesystem for ROM Hardlinks:** ROMs Master and Projections folders do **not** need to be named `Master` or `Projections` — configure `ROMS_MASTER_SUBDIR` and `ROMS_PROJECTIONS_SUBDIR` under one shared host mount (`ROMS_ROOT_PATH`). Both must reside on the **same host filesystem / NAS shared folder** (not two separate Btrfs shared folders) so `os.link()` works without copying bytes; RetroBridge verifies this live before every ROM projection and shows a troubleshooting dialog if hardlinks fail. *(BIOS files are copied via the RomM API and can live on two completely independent host paths and volumes.)*
 - **SFTP Access on Target Handhelds (for Deploy tab):** SSH/SFTP enabled on Linux handhelds, or **Termux (`openssh`)** / **MiXplorer** on Android devices. Optional **Tailscale** for remote WAN pushes.
-- **Arcade Subfolders (optional):** If you organize arcade romsets into subfolders (`fbneo/cps1`, `mame/mame2003plus`, etc.), declare multi-depth `filesystem.structure` templates in RomM's `config.yml` — see **[Appendix A in the User Guide](src/docs/HELP_en.md#appendix-a--arcade-folder-structure--romm-configyml--552)**.
+- **Arcade Subfolders (optional):** If you organize arcade romsets into subfolders (`fbneo/cps1`, `mame/mame2003plus`, etc.), declare multi-depth `filesystem.structure` templates in RomM's `config.yml` — see **[Appendix A in the User Guide](src/docs/HELP-en.md#appendix-a--arcade-folder-structure--romm-configyml--552)**.
 
 ---
 
@@ -122,7 +122,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
 ## Documentation & CLI
 
-- **Full User Guide:** **[src/docs/HELP_en.md](src/docs/HELP_en.md)** (English) · **[src/docs/HELP_fr.md](src/docs/HELP_fr.md)** (Français) · **[src/docs/HELP_es.md](src/docs/HELP_es.md)** (Español)
+- **Full User Guide:** **[src/docs/HELP-en.md](src/docs/HELP-en.md)** (English) · **[src/docs/HELP-fr.md](src/docs/HELP-fr.md)** (Français) · **[src/docs/HELP-es.md](src/docs/HELP-es.md)** (Español)
   - Covers every tab in detail, RomM `5.5+` arcade `config.yml` setup, console SSH/SFTP & Tailscale hardening, storage internals, and File System Access API notes.
 
 ### CLI & Cron Usage
@@ -166,20 +166,21 @@ retrobridge/
 │   ├── server.py                      # Supervisor, startup validator & optional hot-reload
 │   ├── web.py                         # Controller: thin HTTP server & REST router
 │   ├── ui.html                        # View: responsive multilingual dashboard (EN / ES / FR)
-│   ├── static/                        # View: app.css + modular js/tab-*.js files
+│   ├── static/                        # View: app.css + modular js/tab_*.js files
 │   ├── core/                          # Transversal infrastructure & stores:
 │   │                                  #   config, fs (hardlink probe), catalog, mappings,
 │   │                                  #   presets, i18n, jobs, logging_store, romm_client, help_docs
 │   ├── scripts/                       # Actionable business scripts (symlinked at /scripts):
 │   │                                  #   project.py, project_roms.py, project_bios.py, deploy_sftp.py,
 │   │                                  #   collections_tools.py, curation_audits.py, health_audit.py
-│   ├── config/                        # deploy-templates.json, translations.json
-│   ├── defaults/                      # Read-only seed templates (protected-dirs + 14 OS mappings)
-│   └── docs/                          # Embedded user guides (HELP_en.md, HELP_es.md, HELP_fr.md)
+│   ├── config/i18n/                   # Per-language catalogs (en.json, es.json, fr.json)
+│   ├── defaults/                      # Read-only seed templates (mappings/*.tsv, protected-dirs/*.conf, deploy-templates/*.conf)
+│   └── docs/                          # Embedded user guides (HELP-en.md, HELP-es.md, HELP-fr.md)
 └── data/                              # Local persistent volume (ignored by Git)
     ├── presets/                       # Flat JSON presets (project-rom-*, project-bios-*, deploy-*)
-    ├── mappings/                      # Editable OS mappings + .seeded.json manifest
-    ├── protected-dirs.txt             # Active protected ROM folder packs
+    ├── mappings/                      # Editable OS mappings (*.tsv) + .seeded.json
+    ├── protected-dirs/                # Editable protected ROM folder packs (*.conf) + .seeded.json
+    ├── deploy-templates/              # Editable SFTP exclusion templates (*.conf) + .seeded.json
     ├── deploy-secrets.json            # Obscured rclone SFTP passwords
     ├── jobs-state.json                # Async job history
     ├── tools-config.json              # Saved Tools tab preferences

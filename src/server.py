@@ -27,6 +27,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from core import config, mappings
+from scripts import deploy_sftp
 
 DATA_DIR = config.DATA_DIR
 LOG_FILE = config.LOG_FILE
@@ -119,11 +120,17 @@ def main() -> None:
         sys.exit(1)
 
     try:
-        seeded = mappings.ensure_mappings_seeded()
-        if seeded:
-            write_log_line(f"[INFO] [supervisor] Seeded {len(seeded)} default OS mapping(s) into {config.MAPPINGS_DIR}")
+        seeded_maps = mappings.ensure_mappings_seeded()
+        if seeded_maps:
+            write_log_line(f"[INFO] [supervisor] Seeded {len(seeded_maps)} default OS mapping(s) into {config.MAPPINGS_DIR}")
+        seeded_prot = mappings.ensure_protected_dirs_seeded()
+        if seeded_prot:
+            write_log_line(f"[INFO] [supervisor] Seeded {len(seeded_prot)} default protected folder pack(s) into {config.PROTECTED_DIRS_DIR}")
+        seeded_tpl = deploy_sftp.ensure_deploy_templates_seeded()
+        if seeded_tpl:
+            write_log_line(f"[INFO] [supervisor] Seeded {len(seeded_tpl)} default deploy template(s) into {config.DEPLOY_TEMPLATES_DIR}")
     except Exception as exc:
-        write_log_line(f"[WARN] [supervisor] Could not seed default mappings into {config.MAPPINGS_DIR}: {exc}")
+        write_log_line(f"[WARN] [supervisor] Could not seed default templates into {config.DATA_DIR}: {exc}")
 
     reload_mode = "enabled (dev mode)" if config.AUTO_RELOAD else "disabled (production mode)"
     write_log_line(f"[INFO] [supervisor] RetroBridge v{config.APP_VERSION} supervisor starting (auto-reload: {reload_mode})...")
@@ -131,6 +138,7 @@ def main() -> None:
     last_state = snapshot_mtimes() if config.AUTO_RELOAD else {}
 
     def handle_sig(_signum, _frame):
+        """Gracefully terminate the web worker child process on SIGTERM/SIGINT before exiting."""
         write_log_line("[INFO] [supervisor] Stopping RetroBridge...")
         if proc.poll() is None:
             proc.terminate()

@@ -1,6 +1,7 @@
 /* RetroBridge v0.9.0 — SFTP Deploy (rclone Push) Tab */
 /* SPDX-License-Identifier: GPL-3.0-or-later — see LICENSE */
 
+/** Apply localized EN/ES/FR labels and placeholders to all Deploy tab DOM elements. */
 function applyDeployTranslations() {
   const t = T();
   $("lblDeployRomPresetsTitle").textContent = t.deployRomPresetsTitle;
@@ -50,6 +51,7 @@ function applyDeployTranslations() {
   $("lblDeployReportTitle").textContent = t.deployReportTitle;
 }
 
+/** Return a fresh SFTP deploy target preset with safe defaults (`rclone copy` for BIOS). */
 function defaultDeployPreset(sourceKind = "rom") {
   const sk = sourceKind === "bios" ? "bios" : "rom";
   const srcPresets = (S.state?.presets || []).filter((p) => p.kind === sk && !p.error);
@@ -83,6 +85,7 @@ function defaultDeployPreset(sourceKind = "rom") {
   };
 }
 
+/** Render a filtered list of ROM or BIOS deploy targets into a sidebar container. */
 function _renderDeployListInto(containerId, items) {
   const el = $(containerId);
   if (!items.length) {
@@ -106,6 +109,7 @@ function _renderDeployListInto(containerId, items) {
   });
 }
 
+/** Refresh both ROMs Deploy and BIOS Deploy lists in the Tab 2 sidebar. */
 function renderDeploySidebar() {
   const allDeploy = (S.state?.presets || []).filter((p) => p.kind === "deploy");
   const romTargets = allDeploy.filter((p) => (p.source_kind || "rom") !== "bios");
@@ -114,6 +118,7 @@ function renderDeploySidebar() {
   _renderDeployListInto("deployBiosList", biosTargets);
 }
 
+/** Create a new unsaved ROM or BIOS deploy target and focus its ID input. */
 function newDeployPreset(sourceKind = "rom") {
   S.deployPreset = defaultDeployPreset(sourceKind);
   renderDeploySidebar();
@@ -121,6 +126,7 @@ function newDeployPreset(sourceKind = "rom") {
   $("deployId").focus();
 }
 
+/** Load a saved deploy target into `S.deployPreset` and refresh the editor. */
 function selectDeployPreset(id) {
   const found = (S.state?.presets || []).find((p) => p.kind === "deploy" && p.id === id);
   if (!found) return;
@@ -130,6 +136,7 @@ function selectDeployPreset(id) {
   if (S.activeJob) _paintJobUI(S.activeJob);
 }
 
+/** Populate the linked projection preset dropdown and display its resolved source directory. */
 function renderDeploySourceOptions() {
   const p = S.deployPreset;
   if (!p) return;
@@ -146,8 +153,11 @@ function renderDeploySourceOptions() {
     p.source_preset_id = cands[0].id;
   }
   const chosen = cands.find((x) => x.id === sel.value);
+  const basePath = kind === "bios"
+    ? (S.state?.paths?.bios_projections || "BIOS/Projections")
+    : (S.state?.paths?.roms_projections || "ROMs/Projections");
   $("deployResolvedSrc").textContent = chosen
-    ? `${kind === "bios" ? "BIOS/Projections" : "ROMs/Projections"}/${chosen.target_subdir}`
+    ? `${basePath}/${chosen.target_subdir}`
     : "—";
 }
 
@@ -164,12 +174,14 @@ function renderDeploySubfolders() {
   if (prev && subs.includes(prev)) sel.value = prev;
 }
 
+/** Highlight the active endpoint card (`primary` LAN vs `secondary` Tailscale WAN). */
 function renderDeployEndpointHighlight() {
   const active = document.querySelector('input[name="deployActiveEp"]:checked')?.value || "primary";
   $("deployEpCardPrimary").classList.toggle("active", active === "primary");
   $("deployEpCardSecondary").classList.toggle("active", active === "secondary");
 }
 
+/** Populate the local exclusion template selector from `/data/deploy-templates/*.txt`. */
 function renderDeployTemplates() {
   const templates = S.state?.deploy_exclude_templates || {};
   const sel = $("deployTemplateSelect");
@@ -180,6 +192,7 @@ function renderDeployTemplates() {
     .join("");
 }
 
+/** Populate all Deploy tab form fields, endpoints, rclone options, and exclusion previews. */
 function renderDeployEditor() {
   const t = T();
   const p = S.deployPreset;
@@ -258,6 +271,7 @@ function renderDeployEditor() {
   renderDeployTemplates();
 }
 
+/** Read Deploy tab form inputs (including optional new password) into a clean API payload. */
 function collectDeployForm() {
   const p = S.deployPreset || defaultDeployPreset("rom");
   const sk = p.source_kind === "bios" ? "bios" : "rom";
@@ -304,6 +318,7 @@ function collectDeployForm() {
   return payload;
 }
 
+/** Persist the current SFTP deploy target via `POST /api/presets` and refresh state. */
 async function saveDeployPreset() {
   const data = await api("/api/presets", { method: "POST", body: JSON.stringify(collectDeployForm()) });
   S.deployPreset = data.preset;
@@ -312,6 +327,7 @@ async function saveDeployPreset() {
   return data.preset;
 }
 
+/** Duplicate the current deploy target of the same kind, preserving server-side password copy metadata. */
 function copyDeployPreset() {
   const t = T();
   const cur = collectDeployForm();
@@ -334,6 +350,7 @@ function copyDeployPreset() {
   toast(t.deployDuplicated, "ok");
 }
 
+/** Clone a ROM deploy target into a BIOS target (or vice versa), preserving credentials and resetting paths safely. */
 function convertDeployPreset() {
   const t = T();
   const cur = collectDeployForm();
@@ -378,6 +395,7 @@ function convertDeployPreset() {
   toast(targetSk === "bios" ? t.deployConvertedToBios : t.deployConvertedToRom, "ok");
 }
 
+/** Save the current deploy target and run a synchronous SFTP connectivity + sentinel check. */
 async function testDeploySftp() {
   const t = T();
   if (S.activeJob) { toast(t.jobAlreadyRunning, "err"); return; }
@@ -412,6 +430,7 @@ async function testDeploySftp() {
   }
 }
 
+/** Save the current deploy target and launch an async `rclone` dry-run or live SFTP push job. */
 async function runDeployJob(applyMode) {
   const t = T();
   if (S.activeJob) { toast(t.jobAlreadyRunning, "err"); return; }

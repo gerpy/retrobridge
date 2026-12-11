@@ -118,6 +118,7 @@ function renderMarkdown(md) {
   return out.join("\n");
 }
 
+/** Toggle between formatted HTML Markdown rendering and raw Markdown source view. */
 function updateHelpViewMode() {
   const isRaw = S.helpView === "raw";
   $("helpViewMode").querySelectorAll("button").forEach((b) =>
@@ -127,6 +128,7 @@ function updateHelpViewMode() {
   $("helpRaw").style.display = isRaw ? "block" : "none";
 }
 
+/** Fetch and cache the localized `HELP_<lang>.md` guide from `/api/help`. */
 async function loadHelp() {
   const lang = S.lang;
   $("helpRendered").textContent = T().helpLoading;

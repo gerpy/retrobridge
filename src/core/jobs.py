@@ -63,11 +63,11 @@ def _kill_pid_if_rclone(pid: int) -> bool:
 
 def find_orphan_rclone_pids() -> list[int]:
     """Scan /proc for any running rclone processes owned by our UID."""
+    proc_root = Path("/proc")
+    if not hasattr(os, "getuid") or not proc_root.is_dir():
+        return []
     my_uid = os.getuid()
     pids: list[int] = []
-    proc_root = Path("/proc")
-    if not proc_root.is_dir():
-        return pids
     for entry in proc_root.iterdir():
         if not entry.name.isdigit():
             continue
@@ -278,6 +278,7 @@ def start_job(
         _persist_unlocked(force=True)
 
     def _on_progress(percent: int, message: str, extra: dict | None = None) -> None:
+        """Update live job progress, message, and optional stats under the global jobs lock."""
         with _jobs_lock:
             j = _jobs.get(job_id)
             if j and j["status"] == "running":
@@ -289,6 +290,7 @@ def start_job(
                 _persist_unlocked(force=False)
 
     def _register_proc(proc: subprocess.Popen | None) -> None:
+        """Track the active child subprocess (e.g. rclone) so cancellation can terminate it cleanly."""
         with _jobs_lock:
             j = _jobs.get(job_id)
             if j:
@@ -297,9 +299,11 @@ def start_job(
                 _persist_unlocked(force=True)
 
     def _is_cancelled() -> bool:
+        """Return True once the user has requested cooperative cancellation for this job."""
         return cancel_evt.is_set()
 
     def _runner() -> None:
+        """Execute `worker_fn` on a daemon thread, persisting completion, cancellation, or error state."""
         try:
             res = worker_fn(_on_progress, _register_proc, _is_cancelled)
             with _jobs_lock:
@@ -375,6 +379,7 @@ def cancel_job(job_id: str) -> dict:
             pass
 
         def _force_kill_later(p: subprocess.Popen) -> None:
+            """Wait briefly after SIGTERM and escalate to SIGKILL if the child process hangs."""
             try:
                 p.wait(timeout=4)
             except subprocess.TimeoutExpired:

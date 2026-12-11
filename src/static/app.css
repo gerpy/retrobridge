@@ -891,7 +891,7 @@
   }
   .cur-arc-src-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .cur-arc-src-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Subtle section divider inside sidebar card (e.g. protected-dirs.txt under ROMs Mappings) */
+  /* Subtle section divider inside sidebar card (e.g. protected-dirs/*.conf under ROMs Mappings) */
   .sidebar-sep {
     margin: 10px 0 8px; padding-top: 9px; border-top: 1px solid var(--border);
     display: flex; align-items: center; gap: 6px;

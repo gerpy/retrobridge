@@ -19,6 +19,7 @@ function renderRomSidebar() {
   );
 }
 
+/** Return a fresh default ROM projection preset object. */
 function defaultRomPreset() {
   const romMaps = (S.state?.mappings || []).filter((m) => m.kind === "rom");
   return {
@@ -42,6 +43,7 @@ function defaultRomPreset() {
   };
 }
 
+/** Initialize a new unsaved ROM preset and focus its ID input. */
 function newRomPreset() {
   S.romPreset = defaultRomPreset();
   $("romReportBadges").textContent = T().noRunYet;
@@ -50,6 +52,7 @@ function newRomPreset() {
   renderRomSidebar();
 }
 
+/** Load a saved ROM preset into `S.romPreset` and optionally activate the ROM pane. */
 function selectRomPreset(id, activate = true) {
   const found = (S.state?.presets || []).find((p) => p.kind === "rom" && p.id === id);
   if (!found) return;
@@ -60,6 +63,7 @@ function selectRomPreset(id, activate = true) {
   if (S.activeJob) _paintJobUI(S.activeJob);
 }
 
+/** Show or hide the `<Target>.tsv` ROM inventory download link for the active preset. */
 function updateRomTsvButton(preset, explicitName = null) {
   const btn = $("btnDownloadRomTsv");
   if (preset && preset.id && preset.inventory_exists) {
@@ -72,6 +76,7 @@ function updateRomTsvButton(preset, explicitName = null) {
   }
 }
 
+/** Populate all ROM editor controls, platform grid, DNF blocks, arcade cards, and protection packs. */
 function renderRomEditor() {
   const p = S.romPreset;
   if (!p) return;
@@ -107,6 +112,7 @@ function renderRomEditor() {
   renderRomProtectionPacks();
 }
 
+/** Compute the active set of RomM platform slugs retained by Step A include/exclude settings. */
 function getRomSelectedPlatformsSet() {
   const p = S.romPreset;
   const all = (S.state?.platforms || []).map((x) => x.slug);
@@ -114,6 +120,7 @@ function getRomSelectedPlatformsSet() {
   return p.platforms.mode === "all_except" ? new Set(all.filter((s) => !sel.has(s))) : sel;
 }
 
+/** Render the Step A RomM platform checkbox grid and update the selected counter badge. */
 function renderRomPlatforms() {
   const p = S.romPreset;
   const plats = S.state?.platforms || [];
@@ -147,6 +154,7 @@ function renderRomPlatforms() {
   });
 }
 
+/** Render Step B OR blocks of AND/NOT RomM collection conditions with inline add/remove handlers. */
 function renderDnfBlocks() {
   const t = T();
   const p = S.romPreset;
@@ -227,6 +235,7 @@ function renderDnfBlocks() {
   renderDnfFormula();
 }
 
+/** Render the live human-readable boolean set formula summarizing Step A and Step B filters. */
 function renderDnfFormula() {
   const t = T();
   const p = S.romPreset;
@@ -247,6 +256,7 @@ function renderDnfFormula() {
   $("dnfFormula").textContent = t.formulaPrefix + parts.join(joinOr);
 }
 
+/** Return a compact display label for a discovered arcade source subfolder. */
 function _arcadeSourceDisplayName(src) {
   const m = String(src.label || "").match(/^(.+?)\s*\((.+)\)$/);
   return m ? m[1].trim() : (src.label || src.id);
@@ -443,6 +453,7 @@ $("homonymsDetails").addEventListener("toggle", async (e) => {
   }
 });
 
+/** Render Step D protected folder packs from `/data/protected-dirs/` with opt-out exclusion toggles. */
 function renderRomProtectionPacks() {
   const t = T();
   const p = S.romPreset;
@@ -503,6 +514,7 @@ $("btnEditProtPacks").addEventListener("click", () => {
   selectProtectedDirs();
 });
 
+/** Read all ROM editor DOM inputs back into `S.romPreset`. */
 function collectRomForm() {
   const p = S.romPreset;
   const rawSlug = $("romId").value.trim();
@@ -519,6 +531,7 @@ function collectRomForm() {
   return p;
 }
 
+/** Persist the current ROM preset via `POST /api/presets` and reload global state. */
 async function saveRomPreset() {
   const data = await api("/api/presets", { method: "POST", body: JSON.stringify(collectRomForm()) });
   S.romPreset = data.preset;
@@ -527,6 +540,7 @@ async function saveRomPreset() {
   return data.preset;
 }
 
+/** Save the current ROM preset, launch dry-run/apply, and display the hardlink error modal on HTTP 422. */
 async function runRomPreset(applyMode) {
   const t = T();
   if (S.activeJob) { toast(t.jobAlreadyRunning, "err"); return; }
@@ -568,6 +582,7 @@ $("btnAddBlock").addEventListener("click", () => {
   renderDnfBlocks();
 });
 $("btnNewRomPreset").addEventListener("click", () => newRomPreset(true));
+/** Duplicate the current ROM preset under a fresh `-copy` slug without saving yet. */
 function copyRomPreset() {
   const t = T();
   const cur = collectRomForm();

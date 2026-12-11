@@ -81,6 +81,8 @@ def main() -> None:
 
     config.validate_startup_config()
     mappings.ensure_mappings_seeded()
+    mappings.ensure_protected_dirs_seeded()
+    deploy_sftp.ensure_deploy_templates_seeded()
 
     if args.audit:
         rep = health_audit.run_health_audit(lang=args.lang)

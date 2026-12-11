@@ -296,8 +296,160 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self._send_json(500, {"error": str(exc)})
 
+    def _post_presets_route(self, path: str, qs: dict, lang: str) -> bool:
+        """Handle POST routes under `/api/presets` (save, dry-run, and apply with pre-flight hardlink check)."""
+        if path == "/api/presets":
+            body = self._read_json()
+            kind_in = body.get("kind") if body.get("kind") in presets.VALID_KINDS else "rom"
+            sk_in = "bios" if body.get("source_kind") == "bios" else "rom"
+            raw_id = str(body.get("id") or "").strip()
+            if raw_id:
+                try:
+                    cand_id = presets.ensure_prefixed_id(raw_id, kind_in, sk_in)
+                except ValueError:
+                    cand_id = raw_id
+                busy_lbl = jobs.is_preset_busy(cand_id)
+                if busy_lbl:
+                    raise jobs.JobBusyError(f"Preset '{cand_id}' is currently locked by running job: {busy_lbl}.")
+            self._send_json(200, {"preset": presets.save_preset(body)})
+            return True
+
+        if path.startswith("/api/presets/") and (path.endswith("/dry-run") or path.endswith("/apply")):
+            parts = path.strip("/").split("/")
+            preset_id = urllib.parse.unquote(parts[2])
+            apply_mode = parts[3] == "apply"
+            req_kind = (qs.get("kind", [""])[0] or "").strip().lower() or None
+            preset = presets.load_preset(preset_id, kind=req_kind)
+            # Fail fast with HTTP 422 before spawning an async job if ROM hardlinks cannot work
+            if preset["kind"] == "rom":
+                fs.ensure_rom_hardlinks_ready()
+
+            mode_tag = "APPLY" if apply_mode else "DRY-RUN"
+            kind_tag = "BIOS" if preset["kind"] == "bios" else "ROMs"
+            job_label = f"{mode_tag} {kind_tag} · {preset.get('name') or preset['id']}"
+
+            def _run_proj(on_prog, _reg_proc, is_cancel):
+                """Execute the ROM or BIOS projection worker and attach its formatted text report."""
+                rep = (
+                    project_bios.project_bios_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
+                    if preset["kind"] == "bios"
+                    else project_roms.project_rom_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
+                )
+                rep["report_text"] = project_roms.format_report_text(rep, max_items=250, lang=lang)
+                return rep
+
+            if qs.get("async", ["0"])[0] == "1":
+                self._send_json(202, jobs.start_job(preset["kind"], preset["id"], _run_proj, lang=lang, mode=mode_tag, label=job_label))
+                return True
+            self._send_json(200, _run_proj(None, None, None))
+            return True
+        return False
+
+    def _post_deploy_route(self, path: str, lang: str) -> bool:
+        """Handle POST routes under `/api/deploy` (SFTP test, dry-run, and live push)."""
+        if path.startswith("/api/deploy/") and path.endswith("/test"):
+            preset_id = urllib.parse.unquote(path.strip("/").split("/")[2])
+            body = self._read_json()
+            self._send_json(200, deploy_sftp.test_sftp_connection(preset_id, endpoint_key=body.get("endpoint")))
+            return True
+
+        if path.startswith("/api/deploy/") and (path.endswith("/dry-run") or path.endswith("/push")):
+            parts = path.strip("/").split("/")
+            preset_id = urllib.parse.unquote(parts[2])
+            apply_mode = parts[3] == "push"
+            body = self._read_json()
+            sub = str(body.get("subfolder") or "").strip()
+            ep_key = body.get("endpoint")
+            dp = presets.load_preset(preset_id, kind="deploy")
+            mode_tag = "PUSH" if apply_mode else "DRY-RUN"
+            sk_tag = "BIOS" if dp.get("source_kind") == "bios" else "ROMs"
+            job_label = f"{mode_tag} SFTP ({sk_tag}) · {dp.get('name') or dp['id']}"
+
+            def _run_deploy(on_prog, reg_proc, is_cancel):
+                """Execute the rclone SFTP sync/copy worker with process registration for cancellation."""
+                return deploy_sftp.run_deploy_sync(
+                    dp["id"], apply=apply_mode, subfolder=sub, endpoint_key=ep_key,
+                    progress_cb=on_prog, proc_cb=reg_proc, cancel_check=is_cancel, lang=lang,
+                )
+
+            self._send_json(
+                202,
+                jobs.start_job(
+                    "deploy", dp["id"], _run_deploy, lang=lang, mode=mode_tag, label=job_label,
+                    source_kind=dp.get("source_kind", "rom"), linked_preset_id=dp.get("source_preset_id") or None,
+                ),
+            )
+            return True
+        return False
+
+    def _post_mappings_route(self, path: str) -> bool:
+        """Handle POST routes for OS mappings, per-pack protected folders, jobs cancel, and cleanup."""
+        if path.startswith("/api/jobs/") and path.endswith("/cancel"):
+            self._send_json(200, jobs.cancel_job(urllib.parse.unquote(path.strip("/").split("/")[2])))
+            return True
+        if path == "/api/mappings":
+            body = self._read_json()
+            saved = mappings.save_mapping_tsv(
+                body.get("name", ""), body.get("rows", []), body.get("comments", []), kind=body.get("kind", "rom")
+            )
+            self._send_json(200, {"mapping": saved})
+            return True
+        if path == "/api/mappings/restore-defaults":
+            _ = self._read_json()
+            self._send_json(200, mappings.restore_missing_default_mappings())
+            return True
+        if path.startswith("/api/mappings/") and path.endswith("/reset"):
+            _ = self._read_json()
+            mname = urllib.parse.unquote(path.strip("/").split("/")[2])
+            self._send_json(200, {"mapping": mappings.reset_mapping_to_default(mname)})
+            return True
+        if path == "/api/protected-dirs":
+            body = self._read_json()
+            self._send_json(200, mappings.save_protected_pack(body.get("name", ""), body.get("content", "")))
+            return True
+        if path == "/api/protected-dirs/restore-defaults":
+            _ = self._read_json()
+            self._send_json(200, mappings.restore_missing_default_protected_packs())
+            return True
+        if path.startswith("/api/protected-dirs/") and path.endswith("/reset"):
+            _ = self._read_json()
+            pname = urllib.parse.unquote(path.strip("/").split("/")[2])
+            self._send_json(200, mappings.reset_protected_pack_to_default(pname))
+            return True
+        if path == "/api/maintenance/cleanup":
+            body = self._read_json()
+            self._send_json(200, health_audit.run_cleanup(force=bool(body.get("force", False))))
+            return True
+        return False
+
+    def _post_tools_route(self, path: str) -> bool:
+        """Handle POST routes under `/api/tools/*` (list exports, collection builder/importer, curation audits)."""
+        json_dispatch = {
+            "/api/tools/config": lambda b: {"tools_config": collections_tools.save_tools_config(b)},
+            "/api/tools/collection-builder/preview": collections_tools.preview_collection_builder,
+            "/api/tools/collection-builder/create": collections_tools.create_collection_from_builder,
+            "/api/tools/collection-importer/preview": collections_tools.preview_collection_importer,
+            "/api/tools/collection-importer/create": collections_tools.create_collection_from_importer,
+            "/api/tools/curation/coverage": curation_audits.run_audit_coverage,
+            "/api/tools/curation/arcade": curation_audits.run_audit_arcade,
+            "/api/tools/curation/duplicates": curation_audits.run_audit_duplicates,
+            "/api/tools/curation/hygiene": curation_audits.run_audit_hygiene,
+            "/api/tools/curation/create-collection": curation_audits.create_audit_collection,
+            "/api/tools/rom-lists/export": collections_tools.build_rom_list_exports,
+        }
+        if path in json_dispatch:
+            self._send_json(200, json_dispatch[path](self._read_json()))
+            return True
+        if path == "/api/tools/rom-lists/export-zip":
+            zname, zbytes = collections_tools.build_rom_lists_zip(self._read_json())
+            self._send_bytes(
+                200, zbytes, "application/zip", extra_headers={"Content-Disposition": f'attachment; filename="{zname}"'}
+            )
+            return True
+        return False
+
     def do_POST(self):
-        """Route POST requests for presets, async projections, SFTP deploy/test/cancel, and mappings."""
+        """Route POST requests across preset, deploy, mapping, and tools handler groups."""
         if not self._check_auth():
             return
         parsed = urllib.parse.urlparse(self.path)
@@ -306,226 +458,16 @@ class Handler(BaseHTTPRequestHandler):
         lang = i18n.norm_lang(qs.get("lang", ["en"])[0])
 
         try:
-            if path == "/api/presets":
-                body = self._read_json()
-                kind_in = body.get("kind") if body.get("kind") in presets.VALID_KINDS else "rom"
-                sk_in = "bios" if body.get("source_kind") == "bios" else "rom"
-                raw_id = str(body.get("id") or "").strip()
-                if raw_id:
-                    try:
-                        cand_id = presets.ensure_prefixed_id(raw_id, kind_in, sk_in)
-                    except ValueError:
-                        cand_id = raw_id
-                    busy_lbl = jobs.is_preset_busy(cand_id)
-                    if busy_lbl:
-                        raise jobs.JobBusyError(f"Preset '{cand_id}' is currently locked by running job: {busy_lbl}.")
-                saved = presets.save_preset(body)
-                self._send_json(200, {"preset": saved})
-                return
-
-            if path.startswith("/api/presets/") and (path.endswith("/dry-run") or path.endswith("/apply")):
-                parts = path.strip("/").split("/")
-                preset_id = urllib.parse.unquote(parts[2])
-                apply_mode = parts[3] == "apply"
-                req_kind = (qs.get("kind", [""])[0] or "").strip().lower() or None
-                preset = presets.load_preset(preset_id, kind=req_kind)
-                if preset["kind"] == "rom":
-                    fs.ensure_rom_hardlinks_ready()
-
-                mode_tag = "APPLY" if apply_mode else "DRY-RUN"
-                kind_tag = "BIOS" if preset["kind"] == "bios" else "ROMs"
-                job_label = f"{mode_tag} {kind_tag} · {preset.get('name') or preset['id']}"
-
-                def _run_proj(on_prog, _reg_proc, is_cancel):
-                    rep = (
-                        project_bios.project_bios_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
-                        if preset["kind"] == "bios"
-                        else project_roms.project_rom_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
-                    )
-                    rep["report_text"] = project_roms.format_report_text(rep, max_items=250, lang=lang)
-                    return rep
-
-                if qs.get("async", ["0"])[0] == "1":
-                    self._send_json(
-                        202,
-                        jobs.start_job(
-                            preset["kind"],
-                            preset["id"],
-                            _run_proj,
-                            lang=lang,
-                            mode=mode_tag,
-                            label=job_label,
-                        ),
-                    )
-                    return
-                self._send_json(200, _run_proj(None, None, None))
-                return
-
-            if path.startswith("/api/deploy/") and path.endswith("/test"):
-                preset_id = urllib.parse.unquote(path.strip("/").split("/")[2])
-                body = self._read_json()
-                res = deploy_sftp.test_sftp_connection(preset_id, endpoint_key=body.get("endpoint"))
-                self._send_json(200, res)
-                return
-
-            if path.startswith("/api/deploy/") and (path.endswith("/dry-run") or path.endswith("/push")):
-                parts = path.strip("/").split("/")
-                preset_id = urllib.parse.unquote(parts[2])
-                apply_mode = parts[3] == "push"
-                body = self._read_json()
-                sub = str(body.get("subfolder") or "").strip()
-                ep_key = body.get("endpoint")
-                # Validate preset exists upfront
-                dp = presets.load_preset(preset_id, kind="deploy")
-                mode_tag = "PUSH" if apply_mode else "DRY-RUN"
-                sk_tag = "BIOS" if dp.get("source_kind") == "bios" else "ROMs"
-                job_label = f"{mode_tag} SFTP ({sk_tag}) · {dp.get('name') or dp['id']}"
-
-                def _run_deploy(on_prog, reg_proc, is_cancel):
-                    return deploy_sftp.run_deploy_sync(
-                        dp["id"],
-                        apply=apply_mode,
-                        subfolder=sub,
-                        endpoint_key=ep_key,
-                        progress_cb=on_prog,
-                        proc_cb=reg_proc,
-                        cancel_check=is_cancel,
-                        lang=lang,
-                    )
-
-                self._send_json(
-                    202,
-                    jobs.start_job(
-                        "deploy",
-                        dp["id"],
-                        _run_deploy,
-                        lang=lang,
-                        mode=mode_tag,
-                        label=job_label,
-                        source_kind=dp.get("source_kind", "rom"),
-                        linked_preset_id=dp.get("source_preset_id") or None,
-                    ),
-                )
-                return
-
-            if path.startswith("/api/jobs/") and path.endswith("/cancel"):
-                job_id = urllib.parse.unquote(path.strip("/").split("/")[2])
-                self._send_json(200, jobs.cancel_job(job_id))
-                return
-
-            if path == "/api/mappings":
-                body = self._read_json()
-                saved = mappings.save_mapping_tsv(
-                    body.get("name", ""),
-                    body.get("rows", []),
-                    body.get("comments", []),
-                    kind=body.get("kind", "rom"),
-                )
-                self._send_json(200, {"mapping": saved})
-                return
-
-            if path == "/api/mappings/restore-defaults":
-                _ = self._read_json()
-                self._send_json(200, mappings.restore_missing_default_mappings())
-                return
-
-            if path.startswith("/api/mappings/") and path.endswith("/reset"):
-                _ = self._read_json()
-                mname = urllib.parse.unquote(path.strip("/").split("/")[2])
-                self._send_json(200, {"mapping": mappings.reset_mapping_to_default(mname)})
-                return
-
-            if path == "/api/protected-dirs":
-                body = self._read_json()
-                self._send_json(200, {"protected_dirs": mappings.save_protected_dirs(body.get("content", ""))})
-                return
-
-            if path == "/api/protected-dirs/reset":
-                _ = self._read_json()
-                self._send_json(200, {"protected_dirs": mappings.reset_protected_dirs_to_defaults()})
-                return
-
-            if path == "/api/maintenance/cleanup":
-                body = self._read_json()
-                self._send_json(200, health_audit.run_cleanup(force=bool(body.get("force", False))))
-                return
-
-            if path == "/api/tools/config":
-                body = self._read_json()
-                self._send_json(200, {"tools_config": collections_tools.save_tools_config(body)})
-                return
-
-            if path == "/api/tools/collection-builder/preview":
-                body = self._read_json()
-                self._send_json(200, collections_tools.preview_collection_builder(body))
-                return
-
-            if path == "/api/tools/collection-builder/create":
-                body = self._read_json()
-                self._send_json(200, collections_tools.create_collection_from_builder(body))
-                return
-
-            if path == "/api/tools/collection-importer/preview":
-                body = self._read_json()
-                self._send_json(200, collections_tools.preview_collection_importer(body))
-                return
-
-            if path == "/api/tools/collection-importer/create":
-                body = self._read_json()
-                self._send_json(200, collections_tools.create_collection_from_importer(body))
-                return
-
-            if path == "/api/tools/curation/coverage":
-                body = self._read_json()
-                self._send_json(200, curation_audits.run_audit_coverage(body))
-                return
-
-            if path == "/api/tools/curation/arcade":
-                body = self._read_json()
-                self._send_json(200, curation_audits.run_audit_arcade(body))
-                return
-
-            if path == "/api/tools/curation/duplicates":
-                body = self._read_json()
-                self._send_json(200, curation_audits.run_audit_duplicates(body))
-                return
-
-            if path == "/api/tools/curation/hygiene":
-                body = self._read_json()
-                self._send_json(200, curation_audits.run_audit_hygiene(body))
-                return
-
-            if path == "/api/tools/curation/create-collection":
-                body = self._read_json()
-                self._send_json(200, curation_audits.create_audit_collection(body))
-                return
-
-            if path == "/api/tools/rom-lists/export":
-                body = self._read_json()
-                self._send_json(200, collections_tools.build_rom_list_exports(body))
-                return
-
-            if path == "/api/tools/rom-lists/export-zip":
-                body = self._read_json()
-                zname, zbytes = collections_tools.build_rom_lists_zip(body)
-                self._send_bytes(
-                    200,
-                    zbytes,
-                    "application/zip",
-                    extra_headers={"Content-Disposition": f'attachment; filename="{zname}"'},
-                )
-                return
-
-            self._send_json(404, {"error": f"Unknown POST route: {path}"})
-        except fs.HardlinkUnavailableError as exc:
-            self._send_json(
-                422,
-                {
-                    "error": str(exc),
-                    "code": "HARDLINK_UNAVAILABLE",
-                    "diagnostic": exc.diagnostic,
-                },
+            handled = (
+                self._post_presets_route(path, qs, lang)
+                or self._post_deploy_route(path, lang)
+                or self._post_mappings_route(path)
+                or self._post_tools_route(path)
             )
+            if not handled:
+                self._send_json(404, {"error": f"Unknown POST route: {path}"})
+        except fs.HardlinkUnavailableError as exc:
+            self._send_json(422, {"error": str(exc), "code": "HARDLINK_UNAVAILABLE", "diagnostic": exc.diagnostic})
         except (fs.TargetBusyError, jobs.JobBusyError) as exc:
             self._send_json(409, {"error": str(exc)})
         except (ValueError, FileNotFoundError, PermissionError) as exc:
@@ -559,6 +501,10 @@ class Handler(BaseHTTPRequestHandler):
                 mappings.delete_mapping_tsv(mname)
                 self._send_json(200, {"deleted": mname})
                 return
+            if path.startswith("/api/protected-dirs/"):
+                pname = urllib.parse.unquote(path.split("/", 3)[3])
+                self._send_json(200, mappings.delete_protected_pack(pname))
+                return
             if path == "/api/maintenance/logs":
                 logging_store.clear_logs()
                 self._send_json(200, {"cleared": True})
@@ -575,6 +521,8 @@ def main() -> None:
     """Validate config, ensure default mappings are seeded, and start the HTTP server."""
     config.validate_startup_config()
     mappings.ensure_mappings_seeded()
+    mappings.ensure_protected_dirs_seeded()
+    deploy_sftp.ensure_deploy_templates_seeded()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     logging_store.append_log("web", "INFO", f"RetroBridge v{config.APP_VERSION} HTTP server listening on http://{HOST}:{PORT}")
     try:

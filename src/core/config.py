@@ -22,12 +22,12 @@ USER_AGENT = f"retrobridge/{APP_VERSION}"
 # Bundled read-only application assets inside src/ (copied to /app in Docker)
 APP_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = APP_DIR / "config"
+I18N_DIR = CONFIG_DIR / "i18n"
 DEFAULTS_DIR = APP_DIR / "defaults"
 DEFAULT_MAPPINGS_DIR = DEFAULTS_DIR / "mappings"
-DEFAULT_PROTECTED_DIRS_FILE = DEFAULTS_DIR / "protected-dirs.default.txt"
+DEFAULT_PROTECTED_DIRS_DIR = DEFAULTS_DIR / "protected-dirs"
+DEFAULT_DEPLOY_TEMPLATES_DIR = DEFAULTS_DIR / "deploy-templates"
 DOCS_DIR = APP_DIR / "docs"
-TRANSLATIONS_FILE = CONFIG_DIR / "translations.json"
-DEPLOY_TEMPLATES_FILE = CONFIG_DIR / "deploy-templates.json"
 
 
 def _resolve_subdir_under_root(root: Path, subdir: str, env_name: str) -> Path:
@@ -83,13 +83,19 @@ _raw_bios_proj_dir = os.environ.get("BIOS_PROJECTIONS_DIR", "").strip()
 BIOS_MASTER_DIR = Path(_raw_bios_master_dir) if _raw_bios_master_dir else (BIOS_ROOT / "Master")
 BIOS_PROJECTIONS_DIR = Path(_raw_bios_proj_dir) if _raw_bios_proj_dir else (BIOS_ROOT / "Projections")
 
-# Unified persistent data root (/data by default), with optional env overrides
+# Unified persistent data root (/data by default), with optional env overrides.
+# Editable collections (presets, mappings, protected-dirs, deploy-templates) each use
+# one small independent file per entry so git pulls never overwrite user customizations.
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 PRESETS_DIR = Path(os.environ.get("PRESETS_DIR", str(DATA_DIR / "presets")))
 MAPPINGS_DIR = Path(os.environ.get("MAPPINGS_DIR", str(DATA_DIR / "mappings")))
+PROTECTED_DIRS_DIR = Path(os.environ.get("PROTECTED_DIRS_DIR", str(DATA_DIR / "protected-dirs")))
+DEPLOY_TEMPLATES_DIR = Path(os.environ.get("DEPLOY_TEMPLATES_DIR", str(DATA_DIR / "deploy-templates")))
+
+# Legacy monolithic file path kept solely for automatic one-time migration into PROTECTED_DIRS_DIR
+LEGACY_PROTECTED_DIRS_FILE = DATA_DIR / "protected-dirs.txt"
 
 # Isolated runtime state files stored under DATA_DIR (never mixed into presets/)
-PROTECTED_DIRS_FILE = DATA_DIR / "protected-dirs.txt"
 DEPLOY_SECRETS_FILE = DATA_DIR / "deploy-secrets.json"
 JOBS_STATE_FILE = DATA_DIR / "jobs-state.json"
 TOOLS_CONFIG_FILE = DATA_DIR / "tools-config.json"
@@ -124,6 +130,7 @@ DISC_EXTS = {".chd", ".cue", ".iso", ".bin", ".img", ".pbp", ".rvz", ".gcz", ".c
 # Strict input validation regexes preventing path traversal and config/shell injection
 PRESET_ID_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 MAPPING_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]+\.tsv$")
+PACK_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 SLUG_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 BIOS_KEY_RE = re.compile(r"^[a-zA-Z0-9._-]+(?:/[^/\\\t\r\n]+)?$")
 SECTION_HEADER_RE = re.compile(r"^\[([a-zA-Z0-9._-]+)\]$")

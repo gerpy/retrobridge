@@ -409,35 +409,46 @@ def _evaluate_set_operation(
 
 # ---------- Tool 1: ROM Lists Exporter (.txt / .tsv) ----------
 
+def _build_single_export_entry(
+    key: str,
+    matched: list[dict],
+    def_name: str,
+    resolve_fname,
+    export_fmt: str,
+    western_names: bool,
+    detail_cache: dict[int, dict],
+) -> dict:
+    """Format one matched ROM list into an export file payload (`key`, `filename`, `row_count`, `content`)."""
+    rows = [catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache) for r in matched]
+    return {
+        "key": key,
+        "filename": resolve_fname(key, def_name),
+        "default_filename": def_name,
+        "row_count": len(rows),
+        "content": catalog.format_rom_rows(rows, export_format=export_fmt),
+    }
+
+
 def build_rom_list_exports(payload: dict) -> dict:
-    """Query RomM once and build one or all 6 ROM list exports (.txt or .tsv) according to `action`."""
+    """Query RomM once and build one or all 6 ROM list exports (`.txt` or `.tsv`) according to `action`."""
     raw_action = str(payload.get("action") or "all").strip().lower()
     action = "collection_a_minus_b" if raw_action == "collection_diff" else raw_action
     if action != "all" and action not in ALL_EXPORT_KEYS:
         raise ValueError(f"Unsupported export action: {raw_action!r}")
 
     cfg = normalize_tools_config({"rom_lists": payload})["rom_lists"]
-    plat_cfg = cfg["platforms"]
-    export_fmt = cfg["export_format"]
-    editorial_merge = cfg["editorial_merge_arcade"]
-    western_names = cfg["western_game_names"]
-    col_filter_ref = cfg["collection_filter_ref"]
-    col_a_ref = cfg["diff_col_a_ref"]
-    col_b_ref = cfg["diff_col_b_ref"]
+    plat_cfg, export_fmt = cfg["platforms"], cfg["export_format"]
+    editorial_merge, western_names = cfg["editorial_merge_arcade"], cfg["western_game_names"]
+    col_filter_ref, col_a_ref, col_b_ref = cfg["collection_filter_ref"], cfg["diff_col_a_ref"], cfg["diff_col_b_ref"]
     use_default_for_all = bool(payload.get("use_default_names_for_all", cfg["use_default_names_for_all"]))
     custom_fns = cfg["custom_filenames"]
 
-    need_collections = action != "all_roms"
-
     all_roms = romm_client.fetch_all_roms()
-    step1_roms = [
-        r for r in all_roms
-        if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)
-    ]
+    step1_roms = [r for r in all_roms if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)]
 
     col_by_ref: dict[str, dict] = {}
     warnings: list[str] = []
-    if need_collections:
+    if action != "all_roms":
         col_list, col_warns = romm_client.fetch_collections(with_rom_ids=True)
         warnings.extend(col_warns)
         col_by_ref = {c["ref"]: c for c in col_list}
@@ -456,6 +467,7 @@ def build_rom_list_exports(payload: dict) -> dict:
     skipped: list[dict] = []
 
     def _resolve_fname(key: str, default_name: str) -> str:
+        """Return the standardized default filename for batch exports or a sanitized custom name."""
         if action == "all" and use_default_for_all:
             return default_name
         return sanitize_export_filename(custom_fns.get(key), default_name, default_ext=export_fmt)
@@ -463,16 +475,8 @@ def build_rom_list_exports(payload: dict) -> dict:
     for key in wanted_keys:
         if key == "all_roms":
             matched = catalog.dedupe_arcade_editorial(step1_roms) if editorial_merge else list(step1_roms)
-            rows = [catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache) for r in matched]
             def_name = default_export_filename("all_roms", export_format=export_fmt)
-            files.append({
-                "key": key,
-                "filename": _resolve_fname(key, def_name),
-                "default_filename": def_name,
-                "row_count": len(rows),
-                "content": catalog.format_rom_rows(rows, export_format=export_fmt),
-            })
-
+            files.append(_build_single_export_entry(key, matched, def_name, _resolve_fname, export_fmt, western_names, detail_cache))
         elif key == "collection_roms":
             if not col_filter_ref:
                 if action == "all":
@@ -486,16 +490,8 @@ def build_rom_list_exports(payload: dict) -> dict:
             matched = [r for r in step1_roms if r.get("id") in col_ids]
             if editorial_merge:
                 matched = catalog.dedupe_arcade_editorial(matched)
-            rows = [catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache) for r in matched]
             def_name = default_export_filename("collection_roms", col_name=col.get("name", ""), export_format=export_fmt)
-            files.append({
-                "key": key,
-                "filename": _resolve_fname(key, def_name),
-                "default_filename": def_name,
-                "row_count": len(rows),
-                "content": catalog.format_rom_rows(rows, export_format=export_fmt),
-            })
-
+            files.append(_build_single_export_entry(key, matched, def_name, _resolve_fname, export_fmt, western_names, detail_cache))
         elif key in SET_EXPORT_KEYS:
             if not col_a_ref or not col_b_ref:
                 if action == "all":
@@ -506,40 +502,16 @@ def build_rom_list_exports(payload: dict) -> dict:
                 raise ValueError(f"Unknown RomM collection A: {col_a_ref}")
             if col_b is None:
                 raise ValueError(f"Unknown RomM collection B: {col_b_ref}")
-
-            matched = _evaluate_set_operation(
-                key, step1_roms, ids_a, ids_b, a_arc_fnames, b_arc_fnames, editorial_merge
-            )
-            rows = [catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache) for r in matched]
-            def_name = default_export_filename(
-                key,
-                col_a_name=col_a.get("name", ""),
-                col_b_name=col_b.get("name", ""),
-                export_format=export_fmt,
-            )
-            files.append({
-                "key": key,
-                "filename": _resolve_fname(key, def_name),
-                "default_filename": def_name,
-                "row_count": len(rows),
-                "content": catalog.format_rom_rows(rows, export_format=export_fmt),
-            })
+            matched = _evaluate_set_operation(key, step1_roms, ids_a, ids_b, a_arc_fnames, b_arc_fnames, editorial_merge)
+            def_name = default_export_filename(key, col_a_name=col_a.get("name", ""), col_b_name=col_b.get("name", ""), export_format=export_fmt)
+            files.append(_build_single_export_entry(key, matched, def_name, _resolve_fname, export_fmt, western_names, detail_cache))
 
     summary_bits = ", ".join(f"{f['filename']} ({f['row_count']})" for f in files) or "none"
-    logging_store.append_log(
-        "tools",
-        "INFO",
-        f"Exported ROM lists [{action}] (fmt={export_fmt}, editorial={editorial_merge}, western={western_names}): {summary_bits}",
-    )
+    logging_store.append_log("tools", "INFO", f"Exported ROM lists [{action}] (fmt={export_fmt}, editorial={editorial_merge}, western={western_names}): {summary_bits}")
     return {
-        "ok": True,
-        "action": action,
-        "export_format": export_fmt,
-        "editorial_merge_arcade": editorial_merge,
-        "western_game_names": western_names,
-        "files": files,
-        "skipped": skipped,
-        "warnings": warnings,
+        "ok": True, "action": action, "export_format": export_fmt,
+        "editorial_merge_arcade": editorial_merge, "western_game_names": western_names,
+        "files": files, "skipped": skipped, "warnings": warnings,
     }
 
 
@@ -633,7 +605,7 @@ def _evaluate_builder_selection(payload: dict) -> dict:
         matched = catalog.dedupe_arcade_editorial(matched)
 
     detail_cache: dict[int, dict] = {}
-    rows = _sort_rom_rows([catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache) for r in matched])
+    rows = catalog.sort_rom_rows([catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache) for r in matched])
 
     plat_counts: dict[str, int] = {}
     for plat, _, _, _ in rows:
@@ -820,37 +792,14 @@ def parse_import_list_lines(raw_text: str, known_platforms: set[str]) -> list[di
     return entries
 
 
-def _evaluate_importer_selection(payload: dict) -> dict:
-    """Resolve every line of a pasted/uploaded ROM list against real RomM ROMs (zero ghost entries).
-
-    Requires an explicit [platform] (or TSV platform column) on every line to prevent silent
-    cross-platform collisions on shared filenames (e.g. zipped multi-platform ROMs or .chd files).
-    """
-    imp = normalize_tools_config({"collection_importer": payload})["collection_importer"]
-    raw_text = str(payload.get("list_text") or "")
-    homonym_mode = imp["homonym_mode"]
-    target_name = imp["target_name"]
-    western_names = bool(payload.get("western_game_names", True))
-
-    if not raw_text.strip():
-        raise ValueError("Please load a .txt/.tsv file or paste at least one ROM line.")
-
-    all_roms = romm_client.fetch_all_roms()
-    col_list, warnings = romm_client.fetch_collections(with_rom_ids=False)
-
-    existing_manual_names = {
-        (c.get("name") or "").strip().lower()
-        for c in col_list
-        if c.get("kind") == "manual" and (c.get("name") or "").strip()
-    }
-    name_exists = bool(target_name) and target_name.lower() in existing_manual_names
-
-    # Build lookup indexes over the real RomM catalog
+def _build_importer_rom_indexes(
+    all_roms: list[dict],
+) -> tuple[set[str], dict[tuple[str, str, str], list[dict]], dict[tuple[str, str], list[dict]], dict[str, list[dict]]]:
+    """Index live RomM ROMs by `(platform, subfolder, filename)`, `(platform, filename)`, and arcade filename."""
     known_platforms: set[str] = set()
     by_loc_fn: dict[tuple[str, str, str], list[dict]] = {}
     by_plat_fn: dict[tuple[str, str], list[dict]] = {}
     by_arcade_fn: dict[str, list[dict]] = {}
-
     for r in all_roms:
         pslug = (r.get("platform_slug") or r.get("platform_fs_slug") or "").strip().lower()
         sub = catalog.extract_subfolder(r).lower()
@@ -863,18 +812,23 @@ def _evaluate_importer_selection(payload: dict) -> dict:
         by_plat_fn.setdefault((pslug, fn), []).append(r)
         if pslug in config.ARCADE_PLATFORMS_SET:
             by_arcade_fn.setdefault(fn, []).append(r)
+    return known_platforms, by_loc_fn, by_plat_fn, by_arcade_fn
 
-    parsed = parse_import_list_lines(raw_text, known_platforms)
-    if not parsed:
-        raise ValueError("No valid ROM lines found (empty lines and '#' comments are ignored).")
 
+def _match_importer_entries(
+    parsed: list[dict],
+    homonym_mode: str,
+    by_loc_fn: dict[tuple[str, str, str], list[dict]],
+    by_plat_fn: dict[tuple[str, str], list[dict]],
+    by_arcade_fn: dict[str, list[dict]],
+) -> tuple[dict[int, dict], int, list[dict], list[dict], list[dict]]:
+    """Resolve parsed import lines against RomM indexes, separating matched, missing-platform, ambiguous, and missing."""
     matched_by_id: dict[int, dict] = {}
     duplicate_lines = 0
-    missing_platform: list[dict] = []
-    not_found: list[dict] = []
-    ambiguous: list[dict] = []
+    missing_platform, not_found, ambiguous = [], [], []
 
     def _add_matched(roms_list: list[dict]) -> None:
+        """Append matched RomM ROMs while deduplicating repeated rom_ids across input lines."""
         nonlocal duplicate_lines
         added_any = False
         for r in roms_list:
@@ -886,27 +840,16 @@ def _evaluate_importer_selection(payload: dict) -> dict:
             duplicate_lines += 1
 
     for entry in parsed:
-        plat = entry["platform"]
-        sub = entry["subfolder"]
+        plat, sub = entry["platform"], entry["subfolder"]
         fn_low = entry["rom_name"].strip().lower()
-
-        # Refuse bare filenames without an explicit RomM platform (prevents multi-platform collisions)
         if not plat:
-            missing_platform.append({
-                "line_no": entry["line_no"],
-                "rom_name": entry["rom_name"],
-                "raw": entry["raw"],
-            })
+            missing_platform.append({"line_no": entry["line_no"], "rom_name": entry["rom_name"], "raw": entry["raw"]})
             continue
 
-        # 1. Exact lookup on [platform/subfolder] or [platform]
-        cands: list[dict] = []
-        if sub:
-            cands = by_loc_fn.get((plat, sub, fn_low), [])
+        cands = by_loc_fn.get((plat, sub, fn_low), []) if sub else []
         if not cands:
             cands = by_plat_fn.get((plat, fn_low), [])
 
-        # 2. Optional arcade cross-emulator expansion (still requires a valid arcade [platform] prefix)
         if homonym_mode == "exact_plus_arcade_variants" and plat in config.ARCADE_PLATFORMS_SET:
             arc_variants = by_arcade_fn.get(fn_low, [])
             if arc_variants:
@@ -916,53 +859,60 @@ def _evaluate_importer_selection(payload: dict) -> dict:
         if len(cands) == 1:
             _add_matched(cands)
         elif len(cands) > 1:
-            # Same filename present in multiple subfolders of the same platform (requires [platform/subfolder])
-            locs = sorted({
-                f"{(r.get('platform_slug') or '')}/{catalog.extract_subfolder(r)}".rstrip("/")
-                for r in cands
-            })
-            ambiguous.append({
-                "line_no": entry["line_no"],
-                "rom_name": f"[{plat}] {entry['rom_name']}",
-                "candidates": locs,
-                "raw": entry["raw"],
-            })
+            locs = sorted({f"{(r.get('platform_slug') or '')}/{catalog.extract_subfolder(r)}".rstrip("/") for r in cands})
+            ambiguous.append({"line_no": entry["line_no"], "rom_name": f"[{plat}] {entry['rom_name']}", "candidates": locs, "raw": entry["raw"]})
         else:
             loc_str = f"{plat}/{sub}" if sub else plat
-            not_found.append({
-                "line_no": entry["line_no"],
-                "rom_name": f"[{loc_str}] {entry['rom_name']}",
-                "raw": entry["raw"],
-            })
+            not_found.append({"line_no": entry["line_no"], "rom_name": f"[{loc_str}] {entry['rom_name']}", "raw": entry["raw"]})
 
-    matched_roms = list(matched_by_id.values())
+    return matched_by_id, duplicate_lines, missing_platform, not_found, ambiguous
+
+
+def _evaluate_importer_selection(payload: dict) -> dict:
+    """Resolve every line of a pasted/uploaded ROM list against real RomM ROMs (zero ghost entries)."""
+    imp = normalize_tools_config({"collection_importer": payload})["collection_importer"]
+    raw_text = str(payload.get("list_text") or "")
+    homonym_mode, target_name = imp["homonym_mode"], imp["target_name"]
+    western_names = bool(payload.get("western_game_names", True))
+
+    if not raw_text.strip():
+        raise ValueError("Please load a .txt/.tsv file or paste at least one ROM line.")
+
+    all_roms = romm_client.fetch_all_roms()
+    col_list, warnings = romm_client.fetch_collections(with_rom_ids=False)
+    existing_manual_names = {
+        (c.get("name") or "").strip().lower()
+        for c in col_list
+        if c.get("kind") == "manual" and (c.get("name") or "").strip()
+    }
+    name_exists = bool(target_name) and target_name.lower() in existing_manual_names
+
+    known_platforms, by_loc_fn, by_plat_fn, by_arcade_fn = _build_importer_rom_indexes(all_roms)
+    parsed = parse_import_list_lines(raw_text, known_platforms)
+    if not parsed:
+        raise ValueError("No valid ROM lines found (empty lines and '#' comments are ignored).")
+
+    matched_by_id, duplicate_lines, missing_platform, not_found, ambiguous = _match_importer_entries(
+        parsed, homonym_mode, by_loc_fn, by_plat_fn, by_arcade_fn
+    )
+
     detail_cache: dict[int, dict] = {}
-    rows = _sort_rom_rows([catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache) for r in matched_roms])
-
+    rows = catalog.sort_rom_rows([
+        catalog.extract_rom_row(r, western_only=western_names, detail_cache=detail_cache)
+        for r in matched_by_id.values()
+    ])
     plat_counts: dict[str, int] = {}
     for plat, _, _, _ in rows:
         plat_counts[plat] = plat_counts.get(plat, 0) + 1
 
     rom_ids = sorted(matched_by_id.keys())
     return {
-        "imp": imp,
-        "target_name": target_name,
-        "name_exists": name_exists,
-        "homonym_mode": homonym_mode,
-        "parsed_lines": len(parsed),
-        "matched_count": len(rom_ids),
-        "duplicate_lines": duplicate_lines,
-        "missing_platform": missing_platform,
-        "not_found": not_found,
-        "ambiguous": ambiguous,
-        "rom_ids": rom_ids,
+        "imp": imp, "target_name": target_name, "name_exists": name_exists, "homonym_mode": homonym_mode,
+        "parsed_lines": len(parsed), "matched_count": len(rom_ids), "duplicate_lines": duplicate_lines,
+        "missing_platform": missing_platform, "not_found": not_found, "ambiguous": ambiguous, "rom_ids": rom_ids,
         "platform_counts": dict(sorted(plat_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))),
-        "preview_rows": [
-            {"platform": p, "subfolder": s, "rom": fn, "game": g}
-            for p, s, fn, g in rows[:300]
-        ],
-        "truncated": len(rows) > 300,
-        "warnings": warnings,
+        "preview_rows": [{"platform": p, "subfolder": s, "rom": fn, "game": g} for p, s, fn, g in rows[:300]],
+        "truncated": len(rows) > 300, "warnings": warnings,
     }
 
 

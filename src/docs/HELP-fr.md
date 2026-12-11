@@ -25,7 +25,7 @@ RetroBridge fait le lien entre votre bibliothèque centrale **RomM** sur NAS et 
 - **Gestion multi-disques `.m3u` :** choix entre mode à plat, tout en sous-dossier (avec suffixe `.m3u` optionnel pour ES-DE) ou `.m3u` à la racine + disques dans `.MULTI`.
 - **Projection BIOS vérifiée par MD5 (copies API, sans hardlinks) :** téléchargement via l'API RomM dans `BIOS/Projections/<Cible>`, cache MD5 `(taille, mtime, md5)` dans `.retrobridge-bios-manifest.json`, renommage ciblé (`slug/fichier -> cible`) et exclusion (`-`) par fichier dans `bios-*.tsv`.
 - **Déploiement SFTP incrémental (`rclone`) :** double adresse LAN / Tailscale WAN avec limite de débit indépendante, mots de passe obscurcis et isolés, exclusions en 3 couches insensibles à la casse, test de connexion avec dossier témoin, simulation (`--dry-run`) avec alerte visuelle sur les suppressions, `--delete-after` (ROMs), `rclone copy` (BIOS) et garde-fou `--max-delete`.
-- **Éditeur intégré de mappings et dossiers protégés :** 7 familles d'OS fournies et initialisées une seule fois via `.seeded.json` (jamais écrasées lors des mises à jour), gestion complète de `roms-*.tsv`, `bios-*.tsv` et des packs `[section]` dans `protected-dirs.txt`, avec bouton de restauration par défaut.
+- **Éditeur intégré de mappings et dossiers protégés :** 7 familles d'OS fournies et initialisées une seule fois via `.seeded.json` (jamais écrasées lors des mises à jour), gestion par fichier de `/data/mappings/*.tsv` et des packs `/data/protected-dirs/*.conf`, avec bouton de restauration par défaut.
 - **Onglet Outils — Export de listes (.txt / .tsv) :** exporte des listes texte lisibles sans guillemets (`[platform/subfolder] rom | game`, par défaut) ou `.tsv` 4 colonnes directement depuis RomM (plateformes sélectionnées, plateformes ∩ collection, et opérations ensemblistes A \ B, B \ A, A ∩ B, A ∪ B), avec mode éditorial fusionnant les variantes arcade `.zip`, noms normalisés par défaut, personnalisation sauvegardée et écriture directe dans un dossier local.
 - **Onglet Outils — Collections par opérations :** crée de nouvelles collections manuelles dans RomM par opérations ensemblistes hiérarchiques (groupes `ET` / `OU` / `NON` imbriqués), prévisualisation obligatoire en lecture seule et appels strictement additifs (`POST /api/collections` et `POST /api/collections/{id}/roms` via `ROMM_API_TOKEN` avec le droit `collections.write`, zéro modification ni suppression).
 - **Onglet Outils — Import de collection :** charge ou colle une liste `.txt` ou `.tsv` (préfixe `[plateforme]` obligatoire pour éviter toute collision multi-plateformes, 3e colonne `| Nom du jeu` facultative), vérifie chaque fichier dans RomM (zéro fiche fantôme) et crée une nouvelle collection manuelle.
@@ -53,7 +53,7 @@ Cet onglet double regroupe dans la colonne de gauche **Projection ROMs** (`proje
 - **Étape A (Plateformes) :** inclure uniquement les plateformes cochées, ou toutes sauf celles cochées.
 - **Étape B (Collections — logique DNF) :** blocs `OU` combinant des conditions `ET` / `NON` sur vos collections RomM, appliqués aux plateformes de l'étape A ou à l'ensemble du catalogue.
 - **Étape C (Sources Arcade & homonymes) :** cochez pour chaque plateforme arcade RomM 5.5+ (`fbneo`, `fba`, `mame`, `neogeomvs`…) les sous-dossiers à projeter, définissez leur priorité et d'éventuelles surcharges par fichier.
-- **Étape D (Packs de dossiers protégés) :** tous les packs de `/data/protected-dirs.txt` sont actifs par défaut ; cochez un pack uniquement pour le désactiver sur un preset précis.
+- **Étape D (Packs de dossiers protégés) :** tous les packs de `/data/protected-dirs/*.conf` sont actifs par défaut ; cochez un pack uniquement pour le désactiver sur un preset précis.
 - **Simulation & Application :** **Simuler (Dry-Run)** prévisualise exactement les ajouts, mises à jour et suppressions ; **Appliquer** crée les hardlinks zéro copie, les playlists `.m3u`, le manifeste `.retrobridge-manifest.json` et l'inventaire `<Cible>.tsv`.
 
 ### Projection BIOS (Copies API vérifiées par MD5)
@@ -68,7 +68,7 @@ La colonne de gauche sépare **Déploiement ROMs** (`deploy-rom-*.json`, bleu) e
 
 - **Copier vs Copier pour BIOS / ROMs :** **Copier** duplique une cible de même type ; **Copier pour BIOS** (ou **pour ROMs**) conserve les adresses, l'utilisateur et le mot de passe côté serveur tout en réinitialisant le chemin distant et les exclusions, avec `rclone copy` par défaut côté BIOS.
 - **Double adresse (LAN / Tailscale WAN) :** bascule en un clic entre l'IP locale et l'IP Tailscale, avec port et `--bwlimit` indépendants.
-- **Exclusions en 3 couches insensibles à la casse :** fichiers système + packs actifs de `protected-dirs.txt` (sur les Push ROMs racine) + exclusions locales éditables avec modèles prédéfinis. `--delete-excluded` n'est jamais passé à `rclone`.
+- **Exclusions en 3 couches insensibles à la casse :** fichiers système + packs actifs de `/data/protected-dirs/*.conf` (sur les Push ROMs racine) + exclusions locales éditables avec modèles indépendants dans `/data/deploy-templates/*.conf`. `--delete-excluded` n'est jamais passé à `rclone`.
 - **Garde-fous :** **Tester SFTP** (avec dossier témoin optionnel), **Simuler (`--dry-run`)** avec bandeau rouge dès qu'une suppression est prévue, `--delete-after` par défaut pour les ROMs, `rclone copy` recommandé pour les BIOS et limite `--max-delete`.
 
 ---
@@ -76,7 +76,7 @@ La colonne de gauche sépare **Déploiement ROMs** (`deploy-rom-*.json`, bleu) e
 ## 6. Onglet 3 — Mappings OS & Dossiers protégés
 
 - **Mappings ROMs (`roms-*.tsv`) et BIOS (`bios-*.tsv`) :** 7 systèmes fournis par défaut (`ES-DE / RetroArch`, `Spruce OS`, `OnionOS`, `muOS`, `KNULLI / Batocera`, `ArkOS / ROCKNIX`, `MinUI / NextUI`), initialisés une seule fois depuis `src/defaults/mappings/` vers `/data/mappings/` et suivis dans `.seeded.json` afin que `git pull` n'écrase jamais vos modifications et ne recrée pas vos tables supprimées (avec bouton **Restaurer par défaut**). Créez (**+ Nouveau**), éditez, dupliquez (**Copier**) ou supprimez vos tables directement dans l'interface.
-- **Dossiers protégés ROMs (`protected-dirs.txt`, en bas du bloc Mappings ROMs) :** protège les **dossiers de premier niveau non gérés par RomM** (ex. `android*`, `emulators`, `gamenative`, `PORTS`) contre l'effacement lors des projections ROMs et est hérité automatiquement en `/<dossier>/**` sur les Push SFTP ROMs racine. À ne pas confondre avec les **Exclusions locales de la console** (Onglet 2), qui protègent les **fichiers générés par la console** à l'intérieur des dossiers ROMs (ex. `Imgs/**`, `gamelist.xml`, `*.srm`, `.res/**`).
+- **Packs de dossiers protégés ROMs (`/data/protected-dirs/*.conf`, en bas du bloc Mappings ROMs) :** chaque fichier `.conf` définit un pack indépendant protégeant les **dossiers de premier niveau non gérés par RomM** (ex. `android*`, `emulators`, `gamenative`, `PORTS`) contre l'effacement lors des projections ROMs et hérité automatiquement en `/<dossier>/**` sur les Push SFTP ROMs racine. À ne pas confondre avec les **Exclusions locales de la console** (Onglet 2), qui protègent les **fichiers générés par la console** à l'intérieur des dossiers ROMs (ex. `Imgs/**`, `gamelist.xml`, `*.srm`, `.res/**`).
 
 ---
 
@@ -185,12 +185,13 @@ filesystem:
   - `/data/presets/*.json` : presets à plat avec préfixes verrouillés (`project-rom-*`, `project-bios-*`, `deploy-rom-*`, `deploy-bios-*`).
   - `/data/mappings/*.tsv` + `.seeded.json` : tables de mapping OS éditables, initialisées une seule fois depuis `src/defaults/mappings/` (`/app/defaults/mappings/` dans le conteneur).
   - `/data/deploy-secrets.json` : mots de passe SFTP obscurcis via `rclone obscure -` sur `stdin`, jamais exposés dans les presets ni dans l'API, injectés uniquement via `RCLONE_SFTP_PASS`.
-  - `/data/protected-dirs.txt` : règles de protection `[pack]` (initialisé depuis `src/defaults/protected-dirs.default.txt`).
+  - `/data/protected-dirs/*.conf` + `.seeded.json` : packs de dossiers protégés (un fichier `.conf` par pack, initialisés depuis `src/defaults/protected-dirs/`, avec migration automatique d'un éventuel ancien `/data/protected-dirs.txt`).
+  - `/data/deploy-templates/*.conf` + `.seeded.json` : modèles d'exclusions locales SFTP par OS (initialisés depuis `src/defaults/deploy-templates/` ; `# Label:` définit le libellé dans la liste déroulante).
   - `/data/jobs-state.json` : persistance de l'état des traitements en cours pour la reconnexion navigateur.
   - `/data/tools-config.json` : configuration sauvegardée de l'onglet Outils (Export de listes et Créateur de collections).
   - `/data/retrobridge.log` : journal rotatif de 512 Ko.
 - **Dossier local dans l'onglet Outils (File System Access API) :** la boîte de dialogue dossier + écrasement direct repose sur `window.showDirectoryPicker` et l'IndexedDB du navigateur. Elle requiert un accès en **HTTPS** (ex. reverse proxy) ou `localhost` sur un navigateur compatible (Chromium/Edge, ou Brave avec `brave://flags/#file-system-access-api`). En HTTP simple ou sur Firefox/Safari, RetroBridge bascule automatiquement sur le téléchargement classique (et une archive `.zip` pour *Tout télécharger*).
-- **Personnalisation applicative :** traductions centralisées dans `src/config/translations.json` ; modèles d'exclusions SFTP dans `src/config/deploy-templates.json`.
+- **Personnalisation applicative :** traductions séparées par langue dans `src/config/i18n/{en,es,fr}.json` ; ajoutez librement vos propres modèles SFTP dans `/data/deploy-templates/*.conf`.
 
 ### Annexe D — Exécution en ligne de commande (CLI / cron)
 

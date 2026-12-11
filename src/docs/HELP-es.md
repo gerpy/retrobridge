@@ -24,7 +24,7 @@ RetroBridge conecta tu biblioteca central **RomM** en un NAS con tus consolas de
 - **Filtros booleanos (DNF) y multidisco `.m3u`:** plataformas (Paso A), bloques `O` / `Y` / `NO` de colecciones (Paso B), diseños multidisco (`.MULTI` o subcarpeta `.m3u`) e inventarios `<Destino>.tsv`.
 - **Proyección BIOS verificada por MD5 (copias por API, sin hardlinks):** descarga desde la API de RomM hacia `BIOS/Projections/<Destino>`, caché `(tamaño, mtime, md5)` en `.retrobridge-bios-manifest.json` y reglas `slug/archivo` de renombrado o exclusión (`-`) en `bios-*.tsv`.
 - **Despliegue SFTP seguro (`rclone`):** doble dirección LAN / Tailscale WAN con `--bwlimit` independiente, contraseñas ofuscadas aisladas, exclusiones en 3 capas insensibles a mayúsculas, prueba SFTP, simulación (`--dry-run`) con alerta roja de borrados, `--delete-after` (ROMs), `rclone copy` (BIOS) y `--max-delete`.
-- **Editor integrado de mapeos y carpetas protegidas:** 7 familias de SO incluidas e inicializadas una sola vez vía `.seeded.json` (sin sobrescribir tus cambios al actualizar), edición completa de `roms-*.tsv`, `bios-*.tsv` y `[pack]` en `protected-dirs.txt`, con botón para restaurar valores predeterminados.
+- **Editor integrado de mapeos y carpetas protegidas:** 7 familias de SO incluidas e inicializadas una sola vez vía `.seeded.json` (sin sobrescribir tus cambios al actualizar), edición por archivo de `/data/mappings/*.tsv` y `/data/protected-dirs/*.conf`, con botón para restaurar valores predeterminados.
 - **Pestaña Herramientas — Exportar listas (.txt / .tsv):** extrae listas legibles `.txt` (`[platform/subfolder] rom | game`, por defecto) o `.tsv` de 4 columnas directamente desde RomM (plataformas seleccionadas, plataformas ∩ colección y operaciones de conjuntos A \ B, B \ A, A ∩ B, A ∪ B) con vista editorial arcade, nombres normalizados y sobrescritura en carpeta local.
 - **Pestaña Herramientas — Colecciones por operaciones:** crea nuevas colecciones manuales en RomM con operaciones jerárquicas `Y` / `O` / `NO`, vista previa de solo lectura y llamadas estrictamente aditivas (`POST /api/collections` y `POST /api/collections/{id}/roms` usando `ROMM_API_TOKEN` con permiso `collections.write`, sin borrados).
 - **Pestaña Herramientas — Importar colección:** carga o pega una lista `.txt` / `.tsv` (con prefijo `[plataforma]` obligatorio para evitar colisiones multiplataforma y 3.ª columna opcional), verifica cada archivo contra las ROMs existentes en RomM (cero fichas fantasma) y crea una nueva colección manual.
@@ -62,7 +62,7 @@ La barra lateral separa **Despliegue ROMs** (`deploy-rom-*.json`, azul) y **Desp
 
 - **Copiar / Copiar para BIOS o ROMs:** **Copiar** duplica un destino del mismo tipo; **Copiar para BIOS** (o **para ROMs**) conserva IPs, puertos, usuario y contraseña en el servidor, vaciando ruta remota y exclusiones y activando `rclone copy` por defecto para BIOS.
 - **Doble dirección (LAN / Tailscale WAN):** cambio en un clic con puerto y `--bwlimit` independientes.
-- **Exclusiones en 3 capas insensibles a mayúsculas:** archivos de sistema + packs activos de `protected-dirs.txt` (en envíos raíz de ROMs) + exclusiones locales por consola con plantillas predefinidas. Nunca se pasa `--delete-excluded` a `rclone`.
+- **Exclusiones en 3 capas insensibles a mayúsculas:** archivos de sistema + packs activos de `/data/protected-dirs/*.conf` (en envíos raíz de ROMs) + exclusiones locales por consola con plantillas independientes en `/data/deploy-templates/*.conf`. Nunca se pasa `--delete-excluded` a `rclone`.
 - **Protecciones:** **Probar SFTP** (con carpeta testigo opcional), **Simular (`--dry-run`)** con aviso rojo si hay borrados, `--delete-after` (ROMs), `rclone copy` recomendado (BIOS) y `--max-delete`.
 
 ---
@@ -70,7 +70,7 @@ La barra lateral separa **Despliegue ROMs** (`deploy-rom-*.json`, azul) y **Desp
 ## 6. Pestaña 3 — Mapeos OS y Carpetas protegidas
 
 - **Mapeos ROMs (`roms-*.tsv`) y BIOS (`bios-*.tsv`):** 7 perfiles de SO incluidos (`ES-DE / RetroArch`, `Spruce OS`, `OnionOS`, `muOS`, `KNULLI / Batocera`, `ArkOS / ROCKNIX`, `MinUI / NextUI`), copiados una sola vez desde `src/defaults/mappings/` hacia `/data/mappings/` y registrados en `.seeded.json` para que `git pull` nunca sobrescriba tus ediciones ni restaure tablas borradas (con botón **Restaurar predeterminado**). Permite crear (**+ Nuevo**), editar, duplicar (**Copiar**) o eliminar tablas.
-- **Carpetas protegidas (`protected-dirs.txt`):** protege carpetas de primer nivel ajenas a RomM (como `android*`, `emulators`, `PORTS`) durante las proyecciones ROM y los envíos SFTP raíz. A diferencia de las **Exclusiones locales** (Pestaña 2), que protegen archivos generados por la consola dentro de las carpetas de ROMs (`Imgs/**`, `gamelist.xml`, `*.srm`).
+- **Packs de carpetas protegidas (`/data/protected-dirs/*.conf`):** cada archivo `.conf` define un pack independiente para carpetas de primer nivel ajenas a RomM (como `android*`, `emulators`, `PORTS`) durante las proyecciones ROM y los envíos SFTP raíz. A diferencia de las **Exclusiones locales** (Pestaña 2), que protegen archivos generados por la consola dentro de las carpetas de ROMs (`Imgs/**`, `gamelist.xml`, `*.srm`).
 
 ---
 
@@ -164,9 +164,9 @@ filesystem:
 ### Apéndice C — Almacenamiento, presets planos, seguridad y personalización
 
 - **Hardlinks de ROMs, copias BIOS por API y permisos NAS:** `ROMs/Master` y `ROMs/Projections` deben compartir el mismo `st_dev` (verificado por la auditoría de salud). Los archivos BIOS se copian vía API de RomM en `BIOS/Projections/` en lugar de enlazarse con hardlinks. RetroBridge nunca ejecuta `chmod` para respetar las ACL del NAS (ej. Synology); alinea `PUID`/`PGID` en `.env`.
-- **Archivos persistentes (en `/data`):** `/data/presets/*.json` (prefijos `project-rom-*`, `project-bios-*`, `deploy-rom-*`, `deploy-bios-*`), `/data/mappings/*.tsv` + `.seeded.json` (inicializados desde `src/defaults/mappings/`), `/data/deploy-secrets.json` (contraseñas ofuscadas con `rclone obscure -`, inyectadas vía `RCLONE_SFTP_PASS`), `/data/protected-dirs.txt` (inicializado desde `src/defaults/protected-dirs.default.txt`), `/data/jobs-state.json`, `/data/tools-config.json` y `/data/retrobridge.log`.
+- **Archivos persistentes (en `/data`):** `/data/presets/*.json` (prefijos `project-rom-*`, `project-bios-*`, `deploy-rom-*`, `deploy-bios-*`), `/data/mappings/*.tsv` + `.seeded.json`, `/data/protected-dirs/*.conf` + `.seeded.json` (migración automática desde un antiguo `protected-dirs.txt`), `/data/deploy-templates/*.conf` + `.seeded.json`, `/data/deploy-secrets.json` (contraseñas ofuscadas con `rclone obscure -`, inyectadas vía `RCLONE_SFTP_PASS`), `/data/jobs-state.json`, `/data/tools-config.json` y `/data/retrobridge.log`.
 - **Escritura directa en carpeta local (File System Access API):** requiere **HTTPS** (ej. reverse proxy) o `localhost` en navegadores compatibles (Chromium/Edge, o Brave con `brave://flags/#file-system-access-api`). En HTTP simple o Firefox/Safari, recurre automáticamente a descargas estándar (y `.zip` para *Descargar todo*).
-- **Personalización:** traducciones en `src/config/translations.json`; plantillas SFTP en `src/config/deploy-templates.json`.
+- **Personalización:** traducciones por idioma en `src/config/i18n/{en,es,fr}.json`; plantillas SFTP personalizadas directamente en `/data/deploy-templates/*.conf`.
 
 ### Apéndice D — Ejecución CLI / cron
 

@@ -48,6 +48,7 @@ function renderDiagnosticsGrid() {
   });
 }
 
+/** Run the full 8-point Health Audit (or a single check card) and render diagnostic results. */
 async function runAudit(checkId = null, triggerBtn = null, silent = false) {
   const t = T();
   if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = t.testingBtn; }
@@ -68,6 +69,7 @@ async function runAudit(checkId = null, triggerBtn = null, silent = false) {
   }
 }
 
+/** Fetch and display the requested tail of `/data/retrobridge.log`. */
 async function loadLogs() {
   const t = T();
   const tail = $("logTailSelect").value || "250";
@@ -97,6 +99,7 @@ $("btnClearLogs").addEventListener("click", async () => {
 $("btnRefresh").addEventListener("click", () => loadState(true).then(() => toast(T().catalogRefreshed, "ok")));
 
 
+/** Refresh active job status, lock counters, temporary files count, and recent job history. */
 async function loadMaintenanceStatus() {
   const t = T();
   try {

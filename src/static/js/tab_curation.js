@@ -100,6 +100,7 @@ const CURATION_PLAT_FILTERS = [
   },
 ];
 
+/** Return the localized title for a curation audit category card. */
 function getCurationCategoryLabel(catKey) {
   const t = T();
   const map = {
@@ -124,6 +125,7 @@ function getCurationCategoryLabel(catKey) {
   return map[catKey] || catKey;
 }
 
+/** Return the localized subtitle/description for a curation audit category card. */
 function getCurationCategoryDesc(catKey) {
   const t = T();
   const map = {
@@ -168,6 +170,7 @@ function renderCurationScopeSelects() {
   });
 }
 
+/** Render the shared include/exclude platform checkbox grid for a curation audit panel. */
 function renderCurationPlatFilter(desc) {
   const cfg = S[desc.stateKey];
   const allPlats = S.state?.platforms || [];
@@ -212,10 +215,12 @@ function renderCurationPlatFilter(desc) {
   });
 }
 
+/** Refresh platform filter grids across Coverage, Duplicates, and Hygiene audit panels. */
 function renderAllCurationPlatFilters() {
   CURATION_PLAT_FILTERS.forEach((d) => renderCurationPlatFilter(d));
 }
 
+/** Apply a one-click Set A vs Set B arcade folder preset (`fba_vs_fbneo` or `mame_vs_all`). */
 function applyArcadeParityPreset(presetKey) {
   const allSrc = S.state?.arcade_sources || [];
   if (presetKey === "fba_fbn") {
@@ -238,6 +243,7 @@ function applyArcadeParityPreset(presetKey) {
   renderCurationArcadeGroups();
 }
 
+/** Render the dual Set A / Set B discovered arcade subfolder checklists and quick-toggle bars. */
 function renderCurationArcadeGroups() {
   const t = T();
   const allSrc = S.state?.arcade_sources || [];
@@ -319,6 +325,7 @@ function renderCurationArcadeGroups() {
   renderGroup("B", S.curationArcSourcesB, "curArcQuickB", "curArcSourcesB", "curArcCountB");
 }
 
+/** Populate curation collection selectors, platform grids, and arcade source groups from global state. */
 function initCurationFromState(keepSelection = false) {
   renderCurationScopeSelects();
   if (!keepSelection) {
@@ -447,6 +454,7 @@ function getActiveCurationCat(toolKey) {
   return data.categories.find((c) => c.key === wanted) || data.categories[0];
 }
 
+/** Render category summary cards, selected detail report, and RomM audit collection controls. */
 function renderCurationPanel(toolKey, keepInputValue = false) {
   const t = T();
   const cfg = CURATION_PANELS[toolKey];
@@ -553,6 +561,7 @@ function renderCurationPanel(toolKey, keepInputValue = false) {
   $(cfg.preId).textContent = lines.join("\n");
 }
 
+/** Execute the selected read-only curation audit against the backend and display results. */
 async function runCurationAudit(toolKey) {
   const t = T();
   const cfg = CURATION_PANELS[toolKey];
@@ -583,6 +592,7 @@ async function runCurationAudit(toolKey) {
   }
 }
 
+/** Download the currently selected curation audit category as a UTF-8 `.txt` list. */
 function exportCurationTxt(toolKey) {
   const active = getActiveCurationCat(toolKey);
   if (!active || !active.txt_content) return;
@@ -591,6 +601,7 @@ function exportCurationTxt(toolKey) {
   toast(tf("toolExportDoneToast", { n: 1 }), "ok");
 }
 
+/** Create a brand-new RomM manual collection from the verified ROMs in the selected audit category. */
 async function createCurationCollection(toolKey) {
   const t = T();
   const cfg = CURATION_PANELS[toolKey];

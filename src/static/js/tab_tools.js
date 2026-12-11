@@ -20,10 +20,12 @@ function toolSlugify(text) {
   return slug || "unnamed";
 }
 
+/** Return True when the browser exposes `window.showDirectoryPicker` (HTTPS or localhost Chromium). */
 function isFsaSupported() {
   return typeof window.showDirectoryPicker === "function" && window.isSecureContext;
 }
 
+/** Switch Tab 4 between the 3 utility tool panes and the 4 curation audit panes. */
 function switchActiveTool(toolId) {
   const paneMap = {
     "rom-lists": "toolPaneRomLists",
@@ -64,6 +66,7 @@ function _openToolsDb() {
   });
 }
 
+/** Load the previously chosen File System Access directory handle from browser IndexedDB. */
 async function idbLoadDirHandle() {
   try {
     const db = await _openToolsDb();
@@ -78,6 +81,7 @@ async function idbLoadDirHandle() {
   }
 }
 
+/** Persist or clear the chosen File System Access directory handle in browser IndexedDB. */
 async function idbSaveDirHandle(handle) {
   try {
     const db = await _openToolsDb();
@@ -95,6 +99,7 @@ async function idbSaveDirHandle(handle) {
   }
 }
 
+/** Query current read/write permission state on a File System Access directory handle without prompting. */
 async function queryDirPermission(handle) {
   if (!handle || typeof handle.queryPermission !== "function") return "none";
   try {
@@ -104,6 +109,7 @@ async function queryDirPermission(handle) {
   }
 }
 
+/** Request read/write permission on a saved directory handle if not already granted. */
 async function ensureDirWritePermission(handle) {
   if (!handle) return false;
   const cur = await queryDirPermission(handle);
@@ -245,6 +251,7 @@ function getToolCollectionName(ref) {
   return c ? c.name : "";
 }
 
+/** Synchronize `.txt`/`.tsv` format toggle buttons and export placeholders. */
 function updateToolFormatUI() {
   const t = T();
   const rl = S.toolsConfig?.rom_lists;
@@ -267,6 +274,7 @@ function updateToolFormatUI() {
   updateToolPlaceholders();
 }
 
+/** Refresh gray standardized default filename placeholders for all 6 ROM list exports. */
 function updateToolPlaceholders() {
   const rl = S.toolsConfig?.rom_lists;
   if (!rl) return;
@@ -289,6 +297,7 @@ function updateToolPlaceholders() {
   $("toolFnSetAOrB").placeholder = `romm-union-${slugA}-or-${slugB}.${ext}`;
 }
 
+/** Render the output folder status bar (direct overwrite via FSA or standard browser download fallback). */
 function renderToolsDirBar() {
   const t = T();
   const rl = S.toolsConfig?.rom_lists;
@@ -333,6 +342,7 @@ function renderToolsDirBar() {
   }
 }
 
+/** Render the Step 1 platform selector grid for the ROM List Exporter. */
 function renderToolsPlatforms() {
   const rl = S.toolsConfig?.rom_lists;
   if (!rl) return;
@@ -374,6 +384,7 @@ function renderToolsPlatforms() {
   });
 }
 
+/** Build `<option>` HTML tags for every RomM collection, preserving the selected reference. */
 function buildCollectionOptionsHtml(selectedRef) {
   const t = T();
   const cols = S.state?.collections || [];
@@ -386,6 +397,7 @@ function buildCollectionOptionsHtml(selectedRef) {
   return opts.join("");
 }
 
+/** Populate the single-collection and A/B set-operation dropdowns for Tool 1. */
 function renderToolsCollections() {
   const rl = S.toolsConfig?.rom_lists;
   if (!rl) return;
@@ -395,6 +407,7 @@ function renderToolsCollections() {
   updateToolPlaceholders();
 }
 
+/** Refresh all List Exporter UI controls from `S.toolsConfig.rom_lists`. */
 function renderToolsEditor() {
   const rl = S.toolsConfig?.rom_lists;
   if (!rl) return;
@@ -425,6 +438,7 @@ function defaultCbExpr() {
   };
 }
 
+/** Render the optional platform filter grid for the Set-Based Collection Builder. */
 function renderCbPlatforms() {
   const cb = S.toolsConfig?.collection_builder;
   if (!cb) return;
@@ -469,6 +483,7 @@ function renderCbPlatforms() {
   });
 }
 
+/** Recursively format a nested AND/OR/NOT expression AST node into a readable algebraic formula. */
 function formatCbFormulaNode(node, isRoot = true) {
   if (!node) return "";
   if (node.type === "cond") {
@@ -485,12 +500,14 @@ function formatCbFormulaNode(node, isRoot = true) {
   return joined;
 }
 
+/** Update the live set-algebra formula preview bar in Tool 2. */
 function updateCbFormulaBar() {
   const expr = S.toolsConfig?.collection_builder?.expr;
   const formula = formatCbFormulaNode(expr, true);
   $("cbFormulaBar").textContent = formula ? `${T().cbFormulaPrefix} ${formula}` : T().cbFormulaEmpty;
 }
 
+/** Resolve a nested expression AST node by its child-index path array. */
 function getCbNodeAtPath(root, pathArr) {
   let cur = root;
   for (const idx of pathArr) {
@@ -500,6 +517,7 @@ function getCbNodeAtPath(root, pathArr) {
   return cur;
 }
 
+/** Recursively render HTML for a nested AND/OR/NOT collection group or condition leaf. */
 function renderCbExprNodeHtml(node, pathArr, depth) {
   const t = T();
   const pathStr = pathArr.join(".");
@@ -552,6 +570,7 @@ function renderCbExprNodeHtml(node, pathArr, depth) {
   `;
 }
 
+/** Render the interactive Collection Builder expression tree and bind all edit/add/remove listeners. */
 function renderCbExprTree() {
   const cb = S.toolsConfig?.collection_builder;
   if (!cb) return;
@@ -639,6 +658,7 @@ function renderCbExprTree() {
   updateCbFormulaBar();
 }
 
+/** Populate all Set-Based Collection Builder form controls from `S.toolsConfig.collection_builder`. */
 function renderCbEditor() {
   const cb = S.toolsConfig?.collection_builder;
   if (!cb) return;
@@ -732,6 +752,7 @@ async function initToolsFromState(keepSelection = false) {
   renderImpEditor();
 }
 
+/** Collect Tool 1 (List Exporter) settings into a backend API payload. */
 function collectToolsPayload(action = null) {
   const rl = S.toolsConfig.rom_lists;
   rl.use_default_names_for_all = $("chkToolAllDefaultNames").checked;
@@ -754,6 +775,7 @@ function collectToolsPayload(action = null) {
   return action ? { ...rl, action } : { schema_version: 3, rom_lists: rl };
 }
 
+/** Collect Tool 2 (Collection Builder) settings and expression AST into an API payload. */
 function collectCbPayload() {
   const cb = S.toolsConfig.collection_builder;
   cb.target_name = $("cbTargetName").value.trim();
@@ -766,6 +788,7 @@ function collectCbPayload() {
   };
 }
 
+/** Collect Tool 3 (Collection Importer) settings and optional raw list text into an API payload. */
 function collectImpPayload(includeListText = true) {
   const imp = S.toolsConfig.collection_importer;
   imp.target_name = $("impTargetName").value.trim();
@@ -794,6 +817,7 @@ function triggerBrowserDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+/** Overwrite exported text files directly inside the user's chosen local folder via File System Access API. */
 async function writeFilesToDirHandle(dirHandle, files) {
   for (const f of files) {
     const fh = await dirHandle.getFileHandle(f.filename, { create: true });
@@ -803,6 +827,7 @@ async function writeFilesToDirHandle(dirHandle, files) {
   }
 }
 
+/** Disable or re-enable all List Export buttons during an active export request. */
 function setToolExportButtonsBusy(busy) {
   [
     "btnToolExp1",
@@ -819,6 +844,7 @@ function setToolExportButtonsBusy(busy) {
   });
 }
 
+/** Execute a single or batch ROM list export (writing locally via FSA or downloading `.txt`/`.tsv`/`.zip`). */
 async function runToolExport(action) {
   const t = T();
   const payload = collectToolsPayload(action);
@@ -916,6 +942,7 @@ function setCbButtonsBusy(busy) {
   });
 }
 
+/** Render platform count pills, preview text, and preview download link for Tool 2. */
 function renderCbPreviewReport(data) {
   const t = T();
   S.lastCbPreview = data;
@@ -948,6 +975,7 @@ function renderCbPreviewReport(data) {
   $("cbReportPre").textContent = lines.join("\n");
 }
 
+/** Run a read-only dry-run preview of the Collection Builder set expression against RomM. */
 async function runCbPreview() {
   const t = T();
   setCbButtonsBusy(true);
@@ -971,6 +999,7 @@ async function runCbPreview() {
   }
 }
 
+/** Confirm and create a brand-new manual collection in RomM from the Collection Builder expression. */
 async function runCbCreate() {
   const t = T();
   const payload = collectCbPayload();
@@ -1036,6 +1065,7 @@ function setImpButtonsBusy(busy) {
   });
 }
 
+/** Render matched/unmatched verification summary pills and preview lines for Tool 3. */
 function renderImpPreviewReport(data) {
   const t = T();
   const pillsEl = $("impPlatPills");
@@ -1100,6 +1130,7 @@ function renderImpPreviewReport(data) {
   $("impReportPre").textContent = lines.join("\n");
 }
 
+/** Verify every `[platform] filename` line in Tool 3 against live RomM ROMs (zero ghost entries). */
 async function runImpPreview() {
   const t = T();
   const payload = collectImpPayload(true);
@@ -1129,6 +1160,7 @@ async function runImpPreview() {
   }
 }
 
+/** Confirm and create a brand-new manual collection in RomM from verified Tool 3 import lines. */
 async function runImpCreate() {
   const t = T();
   const payload = collectImpPayload(true);
