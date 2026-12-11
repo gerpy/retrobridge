@@ -1,6 +1,6 @@
 # RetroBridge — Guide d'utilisation
 
-Version 0.9.4 · Licence : [GPL-3.0](https://github.com/gerpy/retrobridge/blob/main/LICENSE) · Auteur / Crédits : **Tokumeino** *(vibe-coded with Gemini)*
+Version 0.9.5 · Licence : [GPL-3.0](https://github.com/gerpy/retrobridge/blob/main/LICENSE) · Auteur / Crédits : **Tokumeino** *(vibe-coded with Gemini)*
 
 ---
 
@@ -16,7 +16,7 @@ RetroBridge fait le lien entre votre bibliothèque centrale **RomM** sur NAS et 
 
 ---
 
-## 2. Fonctionnalités (v0.9.4)
+## 2. Fonctionnalités (v0.9.5)
 
 - **Architecture légère sans base de données :** presets stockés à plat en JSON (`/data/presets/`), secrets isolés (`/data/`), Python 3.12 stdlib pur + `rclone`, zéro copie de ROMs grâce aux hardlinks sur le même volume.
 - **Compatibilité native RomM `>= 5.5.2` :** prise en charge directe des familles d'émulateurs arcade (`fbneo`, `fba`, `mame`, `mame-advmame`, `neogeomvs`, `neogeoaes`, `arcade`), lecture allégée du catalogue (`with_provider_metadata=false`) et contrôle de version minimal dans l'audit.
