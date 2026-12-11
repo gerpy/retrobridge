@@ -37,9 +37,8 @@ services:
     volumes:
       # Single persistent volume for presets, editable mappings, secrets, config, and logs
       - ${DATA_PATH:-./data}:/data
-      # Single parent mount for ROMs Master + Projections (required for zero-copy hardlinks;
-      # supports legacy ROMS_PATH fallback for smooth upgrades)
-      - ${ROMS_ROOT_PATH:-${ROMS_PATH:?ROMS_ROOT_PATH must be set in .env}}:/roms
+      # Single parent mount for ROMs Master + Projections (required for zero-copy hardlinks)
+      - ${ROMS_ROOT_PATH:?ROMS_ROOT_PATH must be set in .env}:/roms
       # Independent host paths for BIOS Master (read-only) and BIOS Projections (API copies)
       - ${BIOS_MASTER_PATH:?BIOS_MASTER_PATH must be set in .env}:/bios/master:ro
       - ${BIOS_PROJECTIONS_PATH:?BIOS_PROJECTIONS_PATH must be set in .env}:/bios/projections
