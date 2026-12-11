@@ -1,5 +1,3 @@
-> 0.9.4 broken right now ; prefer 0.9.3 (functional)
-
 # RetroBridge
 
 **Author / Credits:** Tokumeino *(vibe-coded with Gemini)*
