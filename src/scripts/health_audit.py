@@ -1,18 +1,26 @@
+#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RetroBridge Tab — Maintenance Engine (8-Point Health Audit, Process Recovery & Logs)
+RetroBridge Script — Maintenance Engine (8-Point Health Audit, Process Recovery & Logs)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
 License          : GNU GPL v3.0 or later (see LICENSE)
 """
 
+import argparse
 import json
 import os
+import sys
 import time
+from pathlib import Path
 
-from core import config, fs, i18n, jobs, logging_store, presets, romm_client
-from tabs import deploy, mappings, roms
+_APP_DIR = str(Path(__file__).resolve().parent.parent)
+if _APP_DIR not in sys.path:
+    sys.path.insert(0, _APP_DIR)
+
+from core import catalog, config, fs, i18n, jobs, logging_store, mappings, presets, romm_client
+from scripts import deploy_sftp
 
 AUDIT_ORDER = ["romm", "permissions", "hardlinks", "mappings", "arcade", "presets", "projections", "deploy"]
 _AUDIT_META_KEYS = {
@@ -126,9 +134,10 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
         details = [f"Container UID:GID = {os.getuid()}:{os.getgid()}"]
         status = "ok"
         checks_rw = [
-            ("/roms/Master (RO)", config.MASTER_DIR, False),
-            ("/roms/Projections (RW)", config.PROJECTIONS_DIR, True),
-            ("/bios/Projections (RW)", config.BIOS_PROJECTIONS_DIR, True),
+            (f"{config.MASTER_DIR} (ROMs Master RO)", config.MASTER_DIR, False),
+            (f"{config.PROJECTIONS_DIR} (ROMs Projections RW)", config.PROJECTIONS_DIR, True),
+            (f"{config.BIOS_MASTER_DIR} (BIOS Master RO)", config.BIOS_MASTER_DIR, False),
+            (f"{config.BIOS_PROJECTIONS_DIR} (BIOS Projections RW)", config.BIOS_PROJECTIONS_DIR, True),
             (f"{config.MAPPINGS_DIR} (RW)", config.MAPPINGS_DIR, True),
             (f"{config.PRESETS_DIR} (RW)", config.PRESETS_DIR, True),
             (f"{config.DATA_DIR} (RW)", config.DATA_DIR, True),
@@ -163,45 +172,13 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
         add_check("permissions", status, i18n.t(l, "audit_perm_ok" if status == "ok" else "audit_perm_fail"), details)
 
     if "hardlinks" in wanted:
-        details = []
-        status = "ok"
-        if not config.MASTER_DIR.is_dir():
-            status = "fail"
-            details.append(f"Master directory not found: {config.MASTER_DIR}")
-        else:
-            try:
-                config.PROJECTIONS_DIR.mkdir(parents=True, exist_ok=True)
-                dev_m = config.MASTER_DIR.stat().st_dev
-                dev_p = config.PROJECTIONS_DIR.stat().st_dev
-                details.append(f"Master st_dev={dev_m} | Projections st_dev={dev_p}")
-                if dev_m != dev_p:
-                    status = "fail"
-                    details.append("Different mount points! Mount parent /ROMs folder as a single /roms volume.")
-                else:
-                    sample = next((f for f in config.MASTER_DIR.rglob("*") if f.is_file() and not fs.is_junk_file(f)), None)
-                    if sample is None:
-                        status = "warn"
-                        details.append("No sample ROM file found in Master/ to test os.link().")
-                    else:
-                        probe = config.PROJECTIONS_DIR / f".retrobridge-hl-test-{os.getpid()}"
-                        try:
-                            if probe.exists():
-                                probe.unlink()
-                            os.link(sample, probe)
-                            same = fs.same_inode(sample, probe)
-                            probe.unlink()
-                            if same:
-                                details.append(f"os.link() succeeded with shared inode ({sample.name}).")
-                            else:
-                                status = "fail"
-                                details.append("os.link() produced a different inode.")
-                        except Exception as exc:
-                            status = "fail"
-                            details.append(f"os.link() failed: {exc}")
-            except Exception as exc:
-                status = "fail"
-                details.append(f"Hardlink check error: {exc}")
-        add_check("hardlinks", status, i18n.t(l, "audit_hl_ok" if status == "ok" else "audit_hl_fail"), details)
+        hl = fs.check_rom_hardlinks()
+        add_check(
+            "hardlinks",
+            hl["status"],
+            i18n.t(l, "audit_hl_ok" if hl["status"] != "fail" else "audit_hl_fail"),
+            hl["details"],
+        )
 
     if "mappings" in wanted:
         details = []
@@ -222,7 +199,7 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
                 continue
             pool = plat_slugs if p["kind"] == "rom" else fw_plat_slugs
             pcfg = p.get("platforms") or {}
-            active_plats = {s for s in pool if s and roms.platform_in_step_a(s, pcfg)}
+            active_plats = {s for s in pool if s and catalog.platform_in_step_a(s, pcfg)}
             used_map_plats.setdefault(mname, set()).update(active_plats)
 
         for m in maps:
@@ -254,7 +231,7 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
     if "arcade" in wanted:
         details = []
         status = "ok"
-        srcs = roms.discover_arcade_sources()
+        srcs = catalog.discover_arcade_sources()
         legacy_fba = config.MASTER_DIR / "_fba"
         if legacy_fba.is_dir():
             status = "warn"
@@ -264,13 +241,13 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
             if old_dir.is_dir() and any(old_dir.iterdir()):
                 status = "warn"
                 details.append(f"WARN: Legacy Master/{old_cps} folder found at root; move under Master/fbneo/{old_cps} or Master/fba/{old_cps} for RomM 5.5.2+.")
-        legacy_bios_arc = config.BIOS_ROOT / "Master" / "arcade"
+        legacy_bios_arc = config.BIOS_MASTER_DIR / "arcade"
         if legacy_bios_arc.is_dir() and any(legacy_bios_arc.iterdir()):
             status = "warn"
             details.append("WARN: Legacy BIOS/Master/arcade folder is non-empty; move BIOS files into BIOS/Master/{fbneo,fba,mame,neogeomvs} for RomM 5.5.2+.")
         for s in srcs:
             details.append(f"  - {s['id']} [{s['platform_slug']}]: {s['file_count']} files")
-        hom = roms.find_arcade_homonyms()
+        hom = catalog.find_arcade_homonyms()
         details.append(f"Total homonyms across all arcade sources: {len(hom)} .zip file(s)")
         add_check("arcade", status, i18n.t(l, "audit_arc_summary", srcs=len(srcs), homs=len(hom)), details)
 
@@ -279,7 +256,7 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
         status = "ok"
         all_presets = presets.list_presets()
         valid_colls = {c["ref"] for c in collections}
-        valid_arcs = {s["id"] for s in roms.discover_arcade_sources()}
+        valid_arcs = {s["id"] for s in catalog.discover_arcade_sources()}
         valid_prot_secs = {s["name"].lower() for s in mappings.read_protected_dirs()["sections"]}
         if not all_presets:
             details.append(i18n.t(l, "audit_presets_none"))
@@ -293,13 +270,13 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
             issues = []
             if p.get("kind") == "deploy":
                 try:
-                    src_dir, _ = deploy.resolve_deploy_source(p)
+                    src_dir, _ = deploy_sftp.resolve_deploy_source(p)
                     ep = p["endpoints"][p["endpoints"]["active"]]
                     dest = f"{src_dir.name} -> sftp://{ep['host'] or '?'}{p['remote_path']}"
                 except Exception as exc:
                     issues.append(f"linked source error: {exc}")
                     dest = p.get("remote_path", "?")
-                if not deploy.has_deploy_password(pid):
+                if not deploy_sftp.has_deploy_password(pid):
                     issues.append("no SFTP password stored yet")
                 if p.get("source_kind") == "bios" and (p.get("rclone") or {}).get("delete_mode", "none") != "none":
                     issues.append("BIOS deploy uses rclone sync instead of copy (risk of deleting console system files)")
@@ -388,7 +365,7 @@ def run_health_audit(check_id: str | None = None, lang: str = "en") -> dict:
     if "deploy" in wanted:
         details = []
         status = "ok"
-        rc_st = deploy.get_rclone_status()
+        rc_st = deploy_sftp.get_rclone_status()
         if rc_st["available"]:
             details.append(f"[OK] rclone binary: {rc_st['path']} ({rc_st['version']})")
         else:
@@ -420,3 +397,23 @@ def format_audit_text(audit: dict, lang: str = "en") -> str:
         for d in c.get("details", []):
             lines.append(f"       {d}")
     return "\n".join(lines)
+
+
+def main() -> None:
+    """Run the 8-point health audit directly from the command line."""
+    from scripts import project_bios, project_roms  # noqa: F401 - register rom/bios preset kinds
+
+    parser = argparse.ArgumentParser(description="RetroBridge CLI: 8-point health audit.")
+    parser.add_argument("--check", default=None, choices=AUDIT_ORDER, help="Run a single audit check")
+    parser.add_argument("--lang", default="en", choices=["en", "es", "fr"], help="Report language")
+    args = parser.parse_args()
+
+    config.validate_startup_config()
+    mappings.ensure_mappings_seeded()
+    rep = run_health_audit(check_id=args.check, lang=args.lang)
+    print(format_audit_text(rep, lang=args.lang))
+    sys.exit(1 if rep["overall"] == "fail" else 0)
+
+
+if __name__ == "__main__":
+    main()

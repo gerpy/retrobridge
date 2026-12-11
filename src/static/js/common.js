@@ -81,7 +81,12 @@ async function api(url, opts = {}) {
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -601,7 +606,7 @@ $("btnGlobalJobView").addEventListener("click", () => {
   _paintJobUI(j);
 });
 
-function openConfirmModal({ title, meta = "", effects = [], bannerText = "", bannerType = "warn", dryNoteText = "", dryNoteType = "info", confirmLabel = "", danger = false }) {
+function openConfirmModal({ title, meta = "", effects = [], bannerText = "", bannerType = "warn", dryNoteText = "", dryNoteType = "info", confirmLabel = "", danger = false, hideCancel = false }) {
   return new Promise((resolve) => {
     const t = T();
     const backdrop = $("rbConfirmBackdrop");
@@ -644,11 +649,13 @@ function openConfirmModal({ title, meta = "", effects = [], bannerText = "", ban
     const okBtn = $("rbConfirmOk");
     const cancelBtn = $("rbConfirmCancel");
     cancelBtn.textContent = t.modalCancelBtn;
+    cancelBtn.style.display = hideCancel ? "none" : "";
     okBtn.textContent = confirmLabel || "OK";
     okBtn.className = danger ? "btn-danger" : "btn-success";
 
     const close = (ans) => {
       backdrop.classList.remove("open");
+      cancelBtn.style.display = "";
       okBtn.onclick = null;
       cancelBtn.onclick = null;
       backdrop.onclick = null;
@@ -664,7 +671,32 @@ function openConfirmModal({ title, meta = "", effects = [], bannerText = "", ban
     backdrop.onclick = (e) => { if (e.target === backdrop) close(false); };
     document.addEventListener("keydown", onKey);
     backdrop.classList.add("open");
-    cancelBtn.focus();
+    (hideCancel ? okBtn : cancelBtn).focus();
+  });
+}
+
+function openHardlinkErrorModal(diagnostic, fallbackError = "") {
+  const t = T();
+  const d = diagnostic || {};
+  const metaLines = [];
+  if (d.master_dir) metaLines.push(`Master : ${d.master_dir}${d.master_dev != null ? ` (st_dev=${d.master_dev})` : ""}`);
+  if (d.projections_dir) metaLines.push(`Projections : ${d.projections_dir}${d.projections_dev != null ? ` (st_dev=${d.projections_dev})` : ""}`);
+  if (d.error || fallbackError) metaLines.push(`Error : ${d.error || fallbackError}`);
+
+  return openConfirmModal({
+    title: t.hlErrModalTitle,
+    meta: metaLines.join("\n"),
+    bannerText: t.hlErrModalBanner,
+    bannerType: "warn",
+    effects: [
+      t.hlErrHintSameFs,
+      t.hlErrHintSingleMount,
+      t.hlErrHintPuid,
+      t.hlErrHintAudit,
+    ],
+    confirmLabel: t.modalCloseBtn,
+    danger: true,
+    hideCancel: true,
   });
 }
 

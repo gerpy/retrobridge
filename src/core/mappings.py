@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RetroBridge Tab — OS Mappings (roms-*.tsv, bios-*.tsv) & Protected Folder Packs
+RetroBridge Core — OS Mappings (roms-*.tsv, bios-*.tsv) & Protected Folder Packs
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026

@@ -1,6 +1,6 @@
 # RetroBridge — Guía de uso
 
-Versión 0.9.3 · Licencia: [GPL-3.0](https://github.com/gerpy/retrobridge/blob/main/LICENSE) · Autor / Créditos: **Tokumeino** *(vibe-coded with Gemini)*
+Versión 0.9.4 · Licencia: [GPL-3.0](https://github.com/gerpy/retrobridge/blob/main/LICENSE) · Autor / Créditos: **Tokumeino** *(vibe-coded with Gemini)*
 
 ---
 
@@ -16,7 +16,7 @@ RetroBridge conecta tu biblioteca central **RomM** en un NAS con tus consolas de
 
 ---
 
-## 2. Lista de funciones (v0.9.3)
+## 2. Lista de funciones (v0.9.4)
 
 - **Ligero y sin base de datos:** presets JSON planos (`/data/presets/`), secretos aislados (`/data/`), Python 3.12 stdlib puro + `rclone`, y hardlinks sin copia para ROMs en el mismo volumen.
 - **Compatibilidad nativa con RomM `>= 5.5.2`:** plataformas arcade por familia de emuladores (`fbneo`, `fba`, `mame`, `mame-advmame`, `neogeomvs`, `neogeoaes`, `arcade`), lectura optimizada del catálogo (`with_provider_metadata=false`) y comprobación de versión mínima en la auditoría.
@@ -37,7 +37,7 @@ RetroBridge conecta tu biblioteca central **RomM** en un NAS con tus consolas de
 
 - **Servidor RomM `>= 5.5.2`** ([romm.app](https://romm.app) · [GitHub rommapp/romm](https://github.com/rommapp/romm)) accesible desde el contenedor (`ROMM_URL` en `.env`) con un **Client API Token** (`platforms.read`, `roms.read`, `firmware.read`, `collections.read`, más `collections.write` si creas colecciones desde Herramientas o Auditorías).
 - **Estructura de carpetas arcade multiplataforma (si separas CPS1/2/3, Neo Geo, MAME, etc.):** RomM `5.5+` agrupa arcade por familia de emuladores (`fbneo`, `fba`, `mame`, `neogeomvs`) y ya no trata `cps1`/`cps2`/`cps3` como plataformas independientes. Para conservar subcarpetas por sistema y que RomM escanee cada juego correctamente, **debes declarar las plantillas `filesystem.structure` en el `config.yml` de RomM** — ver **Apéndice A**.
-- **Volumen compartido para hardlinks de ROMs:** `ROMs/Master` y `ROMs/Projections` deben estar en el mismo punto de montaje (`/roms`) para que `os.link()` funcione sin copiar datos. *(Los archivos BIOS se copian vía API de RomM y no requieren hardlinks.)*
+- **Volumen compartido para hardlinks de ROMs (nombres de carpeta libres):** configure `ROMS_ROOT_PATH` + `ROMS_MASTER_SUBDIR` y `ROMS_PROJECTIONS_SUBDIR` en `.env` (no es obligatorio llamarlos `Master` o `Projections`, pero deben estar en el mismo sistema de archivos / carpeta compartida del NAS para que `os.link()` funcione — verificado automáticamente antes de cada proyección ROM). *(Los archivos BIOS se copian vía API de RomM y usan dos rutas independientes: `BIOS_MASTER_PATH` y `BIOS_PROJECTIONS_PATH`.)*
 - **Servidor SSH / SFTP activo en cada consola** (y opcionalmente **Tailscale** seguro para despliegues remotos) — ver **Apéndice B**.
 
 ---
@@ -171,8 +171,10 @@ filesystem:
 ### Apéndice D — Ejecución CLI / cron
 
 ```bash
-docker exec retrobridge python3 /scripts/project.py --audit --lang es
+docker exec retrobridge python3 /scripts/health_audit.py --lang es
 docker exec retrobridge python3 /scripts/project.py --list
-docker exec retrobridge python3 /scripts/project.py project-rom-my-handheld --lang es
-docker exec retrobridge python3 /scripts/project.py project-rom-my-handheld --apply --lang es
+docker exec retrobridge python3 /scripts/project_roms.py project-rom-my-handheld --lang es
+docker exec retrobridge python3 /scripts/project_roms.py project-rom-my-handheld --apply --lang es
+docker exec retrobridge python3 /scripts/project_bios.py project-bios-my-handheld --apply --lang es
+docker exec retrobridge python3 /scripts/deploy_sftp.py deploy-rom-my-handheld --test
 ```

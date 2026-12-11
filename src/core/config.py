@@ -5,9 +5,9 @@ RetroBridge Core — Configuration, Paths, Constants & Startup Validation
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
 License          : GNU GPL v3.0 or later (see LICENSE)
-Description      : Centralizes runtime paths, RomM >= 5.5.2 compatibility constants,
-                   bundled default template locations, strict path-traversal guards,
-                   and fail-fast startup environment validation.
+Description      : Centralizes runtime paths (flexible Master/Projections paths for ROMs
+                   and BIOS), RomM >= 5.5.2 compatibility constants, bundled default template
+                   locations, strict path-traversal guards, and fail-fast startup validation.
 """
 
 import os
@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 # Application version and minimum supported RomM backend release
-APP_VERSION = "0.9.3"
+APP_VERSION = "0.9.4"
 MIN_ROMM_VERSION = (5, 5, 2)
 USER_AGENT = f"retrobridge/{APP_VERSION}"
 
@@ -29,16 +29,59 @@ DOCS_DIR = APP_DIR / "docs"
 TRANSLATIONS_FILE = CONFIG_DIR / "translations.json"
 DEPLOY_TEMPLATES_FILE = CONFIG_DIR / "deploy-templates.json"
 
+
+def _resolve_subdir_under_root(root: Path, subdir: str, env_name: str) -> Path:
+    """Resolve a configurable relative subfolder beneath `root` without allowing path traversal."""
+    raw = (subdir or "").strip().strip("/\\")
+    if not raw or raw == ".":
+        return root
+    rel = Path(raw)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"{env_name} must be a safe relative path beneath {root} (got: {subdir!r}).")
+    return root / rel
+
+
 # Runtime endpoints & mounted volumes.
-# ROMs/Master and ROMs/Projections must share the same filesystem mount (same st_dev)
-# so os.link() creates zero-copy hardlinks instead of duplicating gigabytes of ROMs.
+# ROMs Master and Projections do not need to be named "Master" or "Projections":
+# they are configured via ROMS_MASTER_SUBDIR / ROMS_PROJECTIONS_SUBDIR under a single
+# ROMS_ROOT mount (or direct ROMS_MASTER_DIR / ROMS_PROJECTIONS_DIR overrides), and verified
+# at runtime with a real os.link() hardlink probe.
 ROMM_URL = os.environ.get("ROMM_URL", "").strip().rstrip("/")
 ROMM_TOKEN = os.environ.get("ROMM_API_TOKEN", "").strip()
+
 ROMS_ROOT = Path(os.environ.get("ROMS_ROOT", "/roms"))
-MASTER_DIR = ROMS_ROOT / "Master"
-PROJECTIONS_DIR = ROMS_ROOT / "Projections"
+ROMS_MASTER_SUBDIR = os.environ.get("ROMS_MASTER_SUBDIR", "Master").strip()
+ROMS_PROJECTIONS_SUBDIR = os.environ.get("ROMS_PROJECTIONS_SUBDIR", "Projections").strip()
+
+_raw_roms_master_dir = os.environ.get("ROMS_MASTER_DIR", "").strip()
+_raw_roms_proj_dir = os.environ.get("ROMS_PROJECTIONS_DIR", "").strip()
+_path_config_errors: list[str] = []
+
+if _raw_roms_master_dir:
+    MASTER_DIR = Path(_raw_roms_master_dir)
+else:
+    try:
+        MASTER_DIR = _resolve_subdir_under_root(ROMS_ROOT, ROMS_MASTER_SUBDIR, "ROMS_MASTER_SUBDIR")
+    except ValueError as exc:
+        _path_config_errors.append(str(exc))
+        MASTER_DIR = ROMS_ROOT / "Master"
+
+if _raw_roms_proj_dir:
+    PROJECTIONS_DIR = Path(_raw_roms_proj_dir)
+else:
+    try:
+        PROJECTIONS_DIR = _resolve_subdir_under_root(ROMS_ROOT, ROMS_PROJECTIONS_SUBDIR, "ROMS_PROJECTIONS_SUBDIR")
+    except ValueError as exc:
+        _path_config_errors.append(str(exc))
+        PROJECTIONS_DIR = ROMS_ROOT / "Projections"
+
+# BIOS paths: BIOS files are API-copied (never hardlinked), so BIOS Master and BIOS Projections
+# can be mounted from completely independent host paths and volumes.
 BIOS_ROOT = Path(os.environ.get("BIOS_ROOT", "/bios"))
-BIOS_PROJECTIONS_DIR = BIOS_ROOT / "Projections"
+_raw_bios_master_dir = os.environ.get("BIOS_MASTER_DIR", "").strip()
+_raw_bios_proj_dir = os.environ.get("BIOS_PROJECTIONS_DIR", "").strip()
+BIOS_MASTER_DIR = Path(_raw_bios_master_dir) if _raw_bios_master_dir else (BIOS_ROOT / "Master")
+BIOS_PROJECTIONS_DIR = Path(_raw_bios_proj_dir) if _raw_bios_proj_dir else (BIOS_ROOT / "Projections")
 
 # Unified persistent data root (/data by default), with optional env overrides
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -88,9 +131,26 @@ HOST_RE = re.compile(r"^[a-zA-Z0-9._:-]+$")
 BWLIMIT_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?[kKmMgG]?$")
 
 
+def _paths_overlap(a: Path, b: Path) -> bool:
+    """Return True if two directories are identical or one is nested inside the other."""
+    ra, rb = a.resolve(), b.resolve()
+    if ra == rb:
+        return True
+    try:
+        ra.relative_to(rb)
+        return True
+    except ValueError:
+        pass
+    try:
+        rb.relative_to(ra)
+        return True
+    except ValueError:
+        return False
+
+
 def validate_startup_config() -> None:
-    """Validate required environment variables at startup and raise a clear RuntimeError if missing."""
-    errors: list[str] = []
+    """Validate required environment variables and non-overlapping paths at startup."""
+    errors: list[str] = list(_path_config_errors)
 
     if not ROMM_URL:
         errors.append("ROMM_URL is missing. Set ROMM_URL in .env (e.g. http://romm:8080).")
@@ -102,9 +162,23 @@ def validate_startup_config() -> None:
     elif ROMM_TOKEN.lower() in _PLACEHOLDER_TOKENS:
         errors.append("ROMM_API_TOKEN still contains the template placeholder. Replace it with your real RomM token in .env.")
 
-    for env_name, raw_val in (("ROMS_ROOT", str(ROMS_ROOT)), ("BIOS_ROOT", str(BIOS_ROOT)), ("DATA_DIR", str(DATA_DIR))):
+    for env_name, raw_val in (
+        ("MASTER_DIR", str(MASTER_DIR)),
+        ("PROJECTIONS_DIR", str(PROJECTIONS_DIR)),
+        ("BIOS_PROJECTIONS_DIR", str(BIOS_PROJECTIONS_DIR)),
+        ("DATA_DIR", str(DATA_DIR)),
+    ):
         if not raw_val.strip():
             errors.append(f"{env_name} cannot be empty.")
+
+    if _paths_overlap(MASTER_DIR, PROJECTIONS_DIR):
+        errors.append(
+            f"ROMs Master ({MASTER_DIR}) and Projections ({PROJECTIONS_DIR}) must be distinct, non-nested directories."
+        )
+    if _paths_overlap(BIOS_MASTER_DIR, BIOS_PROJECTIONS_DIR):
+        errors.append(
+            f"BIOS Master ({BIOS_MASTER_DIR}) and Projections ({BIOS_PROJECTIONS_DIR}) must be distinct, non-nested directories."
+        )
 
     if errors:
         bullet_list = "\n".join(f"  - {e}" for e in errors)
@@ -121,36 +195,30 @@ def validate_preset_id(preset_id: str) -> str:
     return pid
 
 
-def resolve_rom_target_dir(target_subdir: str) -> Path:
-    """Resolve and validate a ROM projection subdirectory safely inside ROMs/Projections."""
+def _resolve_target_dir(base_dir: Path, target_subdir: str, label: str) -> Path:
+    """Resolve and validate a projection subdirectory safely confined inside `base_dir`."""
     sub = (target_subdir or "").strip().strip("/")
     if not sub or ".." in Path(sub).parts:
-        raise ValueError("Invalid ROM target_subdir.")
-    base = PROJECTIONS_DIR.resolve()
+        raise ValueError(f"Invalid {label} target_subdir.")
+    base = base_dir.resolve()
     target = (base / sub).resolve()
     try:
         target.relative_to(base)
     except ValueError as exc:
-        raise ValueError("ROM target_subdir escapes ROMs/Projections.") from exc
+        raise ValueError(f"{label} target_subdir escapes {base_dir}.") from exc
     if target == base:
-        raise ValueError("ROM target_subdir cannot be the Projections root itself.")
+        raise ValueError(f"{label} target_subdir cannot be the {label} projections root itself.")
     return target
+
+
+def resolve_rom_target_dir(target_subdir: str) -> Path:
+    """Resolve and validate a ROM projection subdirectory safely inside PROJECTIONS_DIR."""
+    return _resolve_target_dir(PROJECTIONS_DIR, target_subdir, "ROM")
 
 
 def resolve_bios_target_dir(target_subdir: str) -> Path:
-    """Resolve and validate a BIOS projection subdirectory safely inside BIOS/Projections."""
-    sub = (target_subdir or "").strip().strip("/")
-    if not sub or ".." in Path(sub).parts:
-        raise ValueError("Invalid BIOS target_subdir.")
-    base = BIOS_PROJECTIONS_DIR.resolve()
-    target = (base / sub).resolve()
-    try:
-        target.relative_to(base)
-    except ValueError as exc:
-        raise ValueError("BIOS target_subdir escapes BIOS/Projections.") from exc
-    if target == base:
-        raise ValueError("BIOS target_subdir cannot be the BIOS/Projections root itself.")
-    return target
+    """Resolve and validate a BIOS projection subdirectory safely inside BIOS_PROJECTIONS_DIR."""
+    return _resolve_target_dir(BIOS_PROJECTIONS_DIR, target_subdir, "BIOS")
 
 
 def validate_sys_dirname(name: str) -> str:

@@ -1,31 +1,29 @@
+#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RetroBridge Tab — ROMs Projection Engine (Hardlinks, Arcade, Multi-Disc & Inventory TSV)
+RetroBridge Script — ROMs Projection Engine (Hardlinks, Arcade, Multi-Disc & Inventory TSV)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
 License          : GNU GPL v3.0 or later (see LICENSE)
 """
 
+import argparse
 import json
 import os
 import re
+import sys
 from pathlib import Path
+
+_APP_DIR = str(Path(__file__).resolve().parent.parent)
+if _APP_DIR not in sys.path:
+    sys.path.insert(0, _APP_DIR)
 from typing import Callable
 
-from core import config, fs, i18n, logging_store, presets, romm_client
-from tabs import mappings
+from core import catalog, config, fs, i18n, logging_store, mappings, presets, romm_client
 
 
 # ---------- Arcade Romset Discovery & Homonym Resolution (RomM >= 5.5.2) ----------
-
-def _norm_fs_rel(fs_path: str) -> str:
-    """Normalize a RomM fs_path into a path relative to ROMs/Master."""
-    p = (fs_path or "").strip("/")
-    if p.startswith("roms/"):
-        p = p[len("roms/"):]
-    return p
-
 
 def default_arcade_target_dir(
     platform_slug: str, source_id: str, os_mapping: str, mapping: dict[str, str]
@@ -76,94 +74,6 @@ def default_arcade_target_dir(
             return mapping[sub]
 
     return mapping.get(platform_slug, platform_slug.upper() if is_upper_cfw else platform_slug)
-
-
-def _count_valid_files(directory: Path) -> int:
-    """Fast file counter using os.scandir(), skipping junk metadata files."""
-    count = 0
-    try:
-        with os.scandir(directory) as it:
-            for entry in it:
-                name = entry.name
-                if name in config.IGNORE_FILES or name.startswith("._"):
-                    continue
-                if entry.is_file(follow_symlinks=True):
-                    count += 1
-    except OSError:
-        pass
-    return count
-
-
-def discover_arcade_sources() -> list[dict]:
-    """Scan RomM 5.5+ arcade platform directories (fbneo, fba, mame, neogeomvs, arcade) and their subfolders."""
-    sources: list[dict] = []
-
-    for pslug in config.ARCADE_PLATFORMS:
-        pdir = config.MASTER_DIR / pslug
-        if not pdir.is_dir():
-            continue
-
-        subdirs = sorted(
-            p for p in pdir.iterdir()
-            if p.is_dir() and not p.name.startswith(".") and p.name not in config.PROTECTED_DIRS
-        )
-        root_count = _count_valid_files(pdir)
-
-        if root_count > 0 or not subdirs:
-            sources.append({
-                "id": f"Master/{pslug}",
-                "label": f"{pslug} (Master/{pslug})",
-                "path": str(pdir),
-                "platform_slug": pslug,
-                "romm_fs_rel": pslug,
-                "subdir": "",
-                "file_count": root_count,
-            })
-
-        for sub in subdirs:
-            sources.append({
-                "id": f"Master/{pslug}/{sub.name}",
-                "label": f"{sub.name} (Master/{pslug})",
-                "path": str(sub),
-                "platform_slug": pslug,
-                "romm_fs_rel": f"{pslug}/{sub.name}",
-                "subdir": sub.name,
-                "file_count": _count_valid_files(sub),
-            })
-
-    return sources
-
-
-def find_arcade_homonyms(source_ids: list[str] | None = None) -> list[dict]:
-    """Find arcade filenames present in multiple selected sources for optional manual override."""
-    discovered = discover_arcade_sources()
-    by_id = {s["id"]: s for s in discovered}
-    if source_ids:
-        selected = [by_id[sid] for sid in source_ids if sid in by_id]
-    else:
-        selected = discovered
-
-    files_map: dict[str, list[dict]] = {}
-    for src in selected:
-        root = Path(src["path"])
-        if not root.is_dir():
-            continue
-        for f in sorted(root.iterdir()):
-            if not f.is_file() or fs.is_junk_file(f):
-                continue
-            files_map.setdefault(f.name, []).append({
-                "source_id": src["id"],
-                "label": src["label"],
-                "platform_slug": src["platform_slug"],
-                "size": f.stat().st_size,
-            })
-
-    homonyms = [
-        {"filename": fname, "sources": entries}
-        for fname, entries in sorted(files_map.items(), key=lambda x: x[0].lower())
-        if len(entries) > 1
-    ]
-    return homonyms
 
 
 # ---------- ROM Preset Normalization & Validation ----------
@@ -269,12 +179,6 @@ presets.register_preset_kind("rom", normalize_rom_preset, validate_rom_preset_fo
 
 # ---------- Platform & Boolean Collection (DNF) Evaluation ----------
 
-def platform_in_step_a(platform_slug: str, plat_cfg: dict) -> bool:
-    """Evaluate whether a platform slug passes Step A (include_only or all_except)."""
-    selected = set(plat_cfg.get("selected", []))
-    return (platform_slug not in selected) if plat_cfg.get("mode") == "all_except" else (platform_slug in selected)
-
-
 # ---------- Step A (Platforms) & Step B (DNF Boolean Collection Filter) ----------
 
 def evaluate_dnf(in_step_a: bool, coll_refs: set[str], blocks: list[dict]) -> bool:
@@ -302,14 +206,6 @@ def evaluate_dnf(in_step_a: bool, coll_refs: set[str], blocks: list[dict]) -> bo
 # ---------- Multi-Disc & ROM Inventory TSV ----------
 
 # ---------- Disk Resolution & Multi-Disc (.m3u) Layout Builder ----------
-
-def rom_disk_path(rom: dict) -> Path:
-    """Resolve the physical path inside Master/ from a RomM ROM entry's fs_path and fs_name."""
-    fs_path = (rom.get("fs_path") or "").strip("/")
-    if fs_path.startswith("roms/"):
-        fs_path = fs_path[len("roms/"):]
-    return config.MASTER_DIR / fs_path / rom["fs_name"]
-
 
 def _collect_disc_files(game_dir: Path) -> tuple[list[Path], bool]:
     """Identify disc files inside a multi-disc ROM directory and detect any existing .m3u playlist."""
@@ -500,6 +396,7 @@ def project_rom_preset(
 ) -> dict:
     """Compute and optionally apply (hardlinks + .m3u + manifest + TSV) a ROM projection preset."""
     l = i18n.norm_lang(lang)
+    fs.ensure_rom_hardlinks_ready()
     target_dir = config.resolve_rom_target_dir(preset["target_subdir"])
 
     with fs.target_lock(target_dir, f"ROM {'APPLY' if apply else 'DRY-RUN'} ({preset['id']})"):
@@ -566,12 +463,12 @@ def project_rom_preset(
                 fname = r.get("fs_name") or ""
                 if fname:
                     arcade_name_colls.setdefault(fname, set()).update(rom_colls.get(r["id"], set()))
-                    arcade_rom_by_path[(_norm_fs_rel(r.get("fs_path") or ""), fname)] = r
+                    arcade_rom_by_path[(catalog.norm_fs_rel(r.get("fs_path") or ""), fname)] = r
                     arcade_rom_by_plat_name[(pslug_r, fname)] = r
 
         propagate_colls = bool(arcade_cfg.get("propagate_collections_by_filename", True))
         homonym_overrides: dict[str, str] = arcade_cfg.get("homonym_overrides", {})
-        all_discovered = discover_arcade_sources()
+        all_discovered = catalog.discover_arcade_sources()
         discovered_sources = {s["id"]: s for s in all_discovered}
         sources_by_plat: dict[str, list[str]] = {}
         for s in all_discovered:
@@ -589,7 +486,7 @@ def project_rom_preset(
             pslug = r.get("platform_slug") or ""
             if not pslug or pslug in config.ARCADE_PLATFORMS_SET:
                 continue
-            in_a = platform_in_step_a(pslug, plat_cfg)
+            in_a = catalog.platform_in_step_a(pslug, plat_cfg)
             if not evaluate_dnf(in_a, rom_colls.get(r["id"], set()), blocks):
                 continue
             target_sys = mapping.get(pslug)
@@ -599,7 +496,7 @@ def project_rom_preset(
             if mappings.is_user_protected_dir(target_sys, protected_patterns):
                 protected_skipped.append(f"{target_sys}/{r.get('fs_name', '')} (protected folder)")
                 continue
-            src = rom_disk_path(r)
+            src = catalog.rom_disk_path(r)
             if not src.exists():
                 missing_on_disk.append(f"{pslug}/{r.get('fs_name')} ({src})")
                 continue
@@ -619,7 +516,7 @@ def project_rom_preset(
         has_force_blocks = any(b.get("scope") == "all" and b.get("conditions") for b in blocks)
 
         for pslug in config.ARCADE_PLATFORMS:
-            in_a = platform_in_step_a(pslug, plat_cfg)
+            in_a = catalog.platform_in_step_a(pslug, plat_cfg)
             if not in_a and not has_force_blocks:
                 continue
 
@@ -952,3 +849,25 @@ def format_report_text(rep: dict, max_items: int = 80, lang: str = "en") -> str:
         if len(items) > max_items:
             lines.append(f"  ... (+{len(items) - max_items})")
     return "\n".join(lines)
+
+
+def main() -> None:
+    """Run a ROM projection preset directly from the command line."""
+    parser = argparse.ArgumentParser(description="RetroBridge CLI: ROM projection (hardlinks + .m3u).")
+    parser.add_argument("preset_id", help="ROM preset ID (e.g. project-rom-my-handheld)")
+    parser.add_argument("--apply", action="store_true", help="Apply changes on disk (default: dry-run)")
+    parser.add_argument("--all", action="store_true", help="Print every file line without truncation")
+    parser.add_argument("--lang", default="en", choices=["en", "es", "fr"], help="Report language")
+    args = parser.parse_args()
+
+    config.validate_startup_config()
+    mappings.ensure_mappings_seeded()
+    preset = presets.load_preset(args.preset_id, kind="rom")
+    rep = project_rom_preset(preset, apply=args.apply, lang=args.lang)
+    print(format_report_text(rep, max_items=999999 if args.all else 80, lang=args.lang))
+    if rep.get("errors"):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

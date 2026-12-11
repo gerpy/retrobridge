@@ -542,6 +542,9 @@ async function runRomPreset(applyMode) {
   } catch (err) {
     $("romReport").textContent = "ERROR: " + err.message;
     toast(err.message, "err");
+    if (err.data?.code === "HARDLINK_UNAVAILABLE") {
+      await openHardlinkErrorModal(err.data.diagnostic, err.message);
+    }
   }
 }
 
@@ -591,10 +594,11 @@ $("btnApplyRom").addEventListener("click", async () => {
   const dry = cur.id ? S.lastDryRun.rom[cur.id] : null;
   const effects = [t.confirmRomAdd, t.confirmRomDel];
   if (cur.prune_unmanaged_roms) effects.push(t.confirmRomPrune);
+  const romProjBase = S.state?.paths?.roms_projections || "ROMs/Projections";
   const ok = await openConfirmModal({
     title: t.confirmRomTitle,
     meta: `Preset : ${cur.name || cur.id || "—"}
-Target : ROMs/Projections/${cur.target_subdir || "?"}`,
+Target : ${romProjBase}/${cur.target_subdir || "?"}`,
     effects,
     bannerText: cur.prune_unmanaged_roms ? t.confirmRomPrune : "",
     bannerType: "warn",

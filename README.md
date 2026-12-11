@@ -34,7 +34,7 @@ RetroBridge is a lightweight, database-free, Dockerized Web UI and CLI companion
 - **RomM `>= 5.5.2`** reachable from the RetroBridge container, with a **Client API Token** created in RomM (*Settings → Client API Tokens*):
   - Required scopes: `platforms.read`, `roms.read`, `firmware.read`, `collections.read`
   - Optional scope: `collections.write` (only needed to create new collections from the Tools & Audit tabs)
-- **Shared Filesystem Mount for ROM Hardlinks:** `ROMs/Master` (your RomM ROM library) and `ROMs/Projections` (RetroBridge output) must live under the **same host mount** (`ROMS_PATH`) so `os.link()` works without copying bytes. *(BIOS files are copied via the RomM API and do not use hardlinks.)*
+- **Shared Filesystem for ROM Hardlinks:** ROMs Master and Projections folders do **not** need to be named `Master` or `Projections` — configure `ROMS_MASTER_SUBDIR` and `ROMS_PROJECTIONS_SUBDIR` under one shared host mount (`ROMS_ROOT_PATH`). Both must reside on the **same host filesystem / NAS shared folder** (not two separate Btrfs shared folders) so `os.link()` works without copying bytes; RetroBridge verifies this live before every ROM projection and shows a troubleshooting dialog if hardlinks fail. *(BIOS files are copied via the RomM API and can live on two completely independent host paths and volumes.)*
 - **SFTP Access on Target Handhelds (for Deploy tab):** SSH/SFTP enabled on Linux handhelds, or **Termux (`openssh`)** / **MiXplorer** on Android devices. Optional **Tailscale** for remote WAN pushes.
 - **Arcade Subfolders (optional):** If you organize arcade romsets into subfolders (`fbneo/cps1`, `mame/mame2003plus`, etc.), declare multi-depth `filesystem.structure` templates in RomM's `config.yml` — see **[Appendix A in the User Guide](src/docs/HELP_en.md#appendix-a--arcade-folder-structure--romm-configyml--552)**.
 
@@ -68,13 +68,16 @@ Edit `.env` and fill in your environment values:
 | `ROMM_URL` | Internal Docker URL or host URL of your RomM instance | `http://romm:8080` |
 | `ROMM_API_TOKEN` | Client API Token generated in RomM | `rmm_...` |
 | `ROMM_NETWORK` | External Docker network shared with RomM | `romm-net` |
-| `ROMS_PATH` | Host directory containing both `Master/` and `Projections/` on one mount | `/path/to/emulation/ROMs` |
-| `BIOS_PATH` | Host directory containing `Master/` and `Projections/` | `/path/to/emulation/BIOS` |
+| `ROMS_ROOT_PATH` | Shared host parent folder mounted at `/roms` (same filesystem / NAS shared folder) | `/path/to/emulation/ROMs` |
+| `ROMS_MASTER_SUBDIR` | Relative subfolder inside `ROMS_ROOT_PATH` holding RomM's master ROMs (free name) | `Master` |
+| `ROMS_PROJECTIONS_SUBDIR` | Relative subfolder inside `ROMS_ROOT_PATH` for projected console trees (free name) | `Projections` |
+| `BIOS_MASTER_PATH` | Host path to RomM's master BIOS directory (mounted read-only, free name/volume) | `/path/to/emulation/BIOS/Master` |
+| `BIOS_PROJECTIONS_PATH` | Host path for MD5-verified BIOS projections (free name/volume) | `/path/to/emulation/BIOS/Projections` |
 | `DATA_PATH` | Persistent runtime folder for presets, mappings, secrets, and logs | `./data` |
 | `PUID` / `PGID` | User and group IDs matching your RomM container | `1000` / `1000` |
 | `DASHBOARD_PORT` | Host port exposing the Web UI | `7677` |
 
-Make sure the `Projections/` folders exist alongside `Master/` on your host:
+Make sure your projection directories exist on your host:
 
 ```bash
 mkdir -p /path/to/emulation/ROMs/Projections /path/to/emulation/BIOS/Projections
@@ -124,18 +127,24 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
 ### CLI & Cron Usage
 
+Every actionable backend script lives under `src/scripts/` (symlinked at `/scripts` inside Docker) and can be run either through the unified `/scripts/project.py` wrapper or directly:
+
 ```bash
 # Run the 8-point health audit
-docker exec retrobridge python3 /scripts/project.py --audit --lang en
+docker exec retrobridge python3 /scripts/health_audit.py --lang en
+# (or via the unified CLI: python3 /scripts/project.py --audit --lang en)
 
-# List saved projection presets
+# List saved presets
 docker exec retrobridge python3 /scripts/project.py --list
 
-# Simulate (dry-run) a ROM projection preset
-docker exec retrobridge python3 /scripts/project.py project-rom-my-handheld --lang en
+# Simulate (dry-run) or apply a ROM / BIOS projection preset
+docker exec retrobridge python3 /scripts/project_roms.py project-rom-my-handheld --lang en
+docker exec retrobridge python3 /scripts/project_roms.py project-rom-my-handheld --apply --lang en
+docker exec retrobridge python3 /scripts/project_bios.py project-bios-my-handheld --apply --lang en
 
-# Apply a ROM projection preset
-docker exec retrobridge python3 /scripts/project.py project-rom-my-handheld --apply --lang en
+# Test SFTP connectivity or run a dry-run / push deploy
+docker exec retrobridge python3 /scripts/deploy_sftp.py deploy-rom-my-handheld --test
+docker exec retrobridge python3 /scripts/deploy_sftp.py deploy-rom-my-handheld --push --lang en
 ```
 
 ---
@@ -153,18 +162,20 @@ retrobridge/
 ├── LICENSE                            # GNU General Public License v3.0
 ├── README.md
 ├── docs/assets/retrobridge-demo.gif   # README preview animation (excluded from Docker builds)
-├── src/                               # Versioned application code & read-only defaults
+├── src/                               # Clean Controller / Core / Scripts / Views layout
 │   ├── server.py                      # Supervisor, startup validator & optional hot-reload
-│   ├── web.py                         # HTTP server & REST router
-│   ├── engine.py                      # CLI facade
-│   ├── ui.html                        # Responsive multilingual dashboard (EN / ES / FR)
-│   ├── scripts/project.py             # CLI wrapper (also symlinked at /scripts/project.py)
-│   ├── core/                          # config, fs, i18n, jobs, logging_store, presets, romm_client
-│   ├── tabs/                          # roms, bios, deploy, mappings, tools, curation, maintenance, help_docs
+│   ├── web.py                         # Controller: thin HTTP server & REST router
+│   ├── ui.html                        # View: responsive multilingual dashboard (EN / ES / FR)
+│   ├── static/                        # View: app.css + modular js/tab-*.js files
+│   ├── core/                          # Transversal infrastructure & stores:
+│   │                                  #   config, fs (hardlink probe), catalog, mappings,
+│   │                                  #   presets, i18n, jobs, logging_store, romm_client, help_docs
+│   ├── scripts/                       # Actionable business scripts (symlinked at /scripts):
+│   │                                  #   project.py, project_roms.py, project_bios.py, deploy_sftp.py,
+│   │                                  #   collections_tools.py, curation_audits.py, health_audit.py
 │   ├── config/                        # deploy-templates.json, translations.json
 │   ├── defaults/                      # Read-only seed templates (protected-dirs + 14 OS mappings)
-│   ├── docs/                          # Embedded user guides (HELP_en.md, HELP_es.md, HELP_fr.md)
-│   └── static/                        # app.css + modular js/ files
+│   └── docs/                          # Embedded user guides (HELP_en.md, HELP_es.md, HELP_fr.md)
 └── data/                              # Local persistent volume (ignored by Git)
     ├── presets/                       # Flat JSON presets (project-rom-*, project-bios-*, deploy-*)
     ├── mappings/                      # Editable OS mappings + .seeded.json manifest

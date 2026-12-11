@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""
-RetroBridge Tab — Curation Audits (Coverage, Modular Arcade Parity, Unified Duplicates, Hygiene)
+RetroBridge Script — Read-Only Curation Audits (Coverage, Modular Arcade Parity, Unified Duplicates, Hygiene)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
@@ -28,8 +28,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
-from core import config, fs, logging_store, presets, romm_client
-from tabs import roms, tools
+from core import catalog, config, fs, logging_store, presets, romm_client
 
 # Known arcade BIOS / device archives that should live in BIOS/Master rather than ROMs/Master
 KNOWN_ARCADE_BIOS_ZIPS = {
@@ -181,14 +180,14 @@ def _fmt_size_mb(size_bytes: int) -> str:
 def _rom_loc(rom: dict) -> str:
     """Return 'platform/subfolder' or 'platform' for a RomM ROM entry."""
     plat = (rom.get("platform_slug") or rom.get("platform_fs_slug") or "").strip()
-    sub = tools.extract_subfolder(rom)
+    sub = catalog.extract_subfolder(rom)
     return f"{plat}/{sub}" if sub else plat
 
 
 def _rom_source_id(rom: dict) -> str:
     """Map an arcade ROM to its canonical discover_arcade_sources() ID (e.g. 'Master/fbneo/cps1')."""
     plat = (rom.get("platform_slug") or rom.get("platform_fs_slug") or "").strip()
-    sub = tools.extract_subfolder(rom)
+    sub = catalog.extract_subfolder(rom)
     top_sub = sub.split("/")[0] if sub else ""
     return f"Master/{plat}/{top_sub}" if top_sub else f"Master/{plat}"
 
@@ -216,7 +215,7 @@ def _platform_scope_suffix(plat_cfg: dict | None) -> str:
     if not plat_cfg:
         return ""
     if plat_cfg["mode"] == "include_only" and 1 <= len(plat_cfg["selected"]) <= 3:
-        return "-".join(tools.slugify_filename_part(p) for p in plat_cfg["selected"])
+        return "-".join(catalog.slugify_filename_part(p) for p in plat_cfg["selected"])
     return "filtered"
 
 
@@ -291,7 +290,7 @@ def _suffix_filename(default_filename: str, scope_col: dict | None, extra_suffix
     """Append collection slug (or platform scope suffix) before the file extension."""
     parts: list[str] = []
     if scope_col:
-        parts.append(tools.slugify_filename_part(scope_col.get("name") or scope_col.get("ref") or ""))
+        parts.append(catalog.slugify_filename_part(scope_col.get("name") or scope_col.get("ref") or ""))
     if extra_suffix:
         parts.append(extra_suffix)
     if not parts:
@@ -311,7 +310,7 @@ def _suffix_collection_name(default_name: str, scope_col: dict | None) -> str:
 
 def _format_audit_rom_line(rom: dict, detail_cache: dict[int, dict], suffix: str = "") -> str:
     """Format a RomM ROM entry as a clean '[loc] rom | game' line with optional trailing note."""
-    plat, sub, fn, game = tools.extract_rom_row(rom, western_only=True, detail_cache=detail_cache)
+    plat, sub, fn, game = catalog.extract_rom_row(rom, western_only=True, detail_cache=detail_cache)
     loc = f"{plat}/{sub}" if sub else plat
     safe_game = game.replace("|", "-")
     base = f"[{loc}] {fn} | {safe_game}" if safe_game else f"[{loc}] {fn}"
@@ -320,8 +319,8 @@ def _format_audit_rom_line(rom: dict, detail_cache: dict[int, dict], suffix: str
 
 def _build_txt_from_roms(rom_list: list[dict], detail_cache: dict[int, dict]) -> str:
     """Build a clean, Tool-3-importable .txt file ('[loc] rom | game') from a list of RomM ROMs."""
-    rows = [tools.extract_rom_row(r, western_only=True, detail_cache=detail_cache) for r in rom_list]
-    return tools.format_rom_rows_txt(rows)
+    rows = [catalog.extract_rom_row(r, western_only=True, detail_cache=detail_cache) for r in rom_list]
+    return catalog.format_rom_rows_txt(rows)
 
 
 def _make_category(
@@ -342,7 +341,7 @@ def _make_category(
         rom_list,
         key=lambda r: (
             (r.get("platform_slug") or "").lower(),
-            tools.extract_subfolder(r).lower(),
+            catalog.extract_subfolder(r).lower(),
             (r.get("fs_name") or "").lower(),
             int(r.get("id") or 0),
         ),
@@ -425,7 +424,7 @@ def _rom_is_projected(
     if editorial_arcade and pslug in config.ARCADE_PLATFORMS_SET and fn in projected_arcade_fnames:
         return True
 
-    disk_path = roms.rom_disk_path(rom)
+    disk_path = catalog.rom_disk_path(rom)
     if disk_path.is_file():
         try:
             st = disk_path.stat()
@@ -463,7 +462,7 @@ def run_audit_coverage(payload: dict | None = None) -> dict:
     all_roms = romm_client.fetch_all_roms()
     col_list, warnings = romm_client.fetch_collections(with_rom_ids=True)
     scoped_roms = (
-        [r for r in all_roms if roms.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)]
+        [r for r in all_roms if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)]
         if plat_cfg
         else list(all_roms)
     )
@@ -505,7 +504,7 @@ def run_audit_coverage(payload: dict | None = None) -> dict:
     # 3. RomM ghost entries (flagged missing_from_fs or physically absent in ROMs/Master)
     ghost_romm: list[dict] = []
     for r in scoped_roms:
-        dp = roms.rom_disk_path(r)
+        dp = catalog.rom_disk_path(r)
         if bool(r.get("missing_from_fs")) or (r.get("has_file_on_disk") is False) or (not dp.exists()):
             ghost_romm.append(r)
 
@@ -513,7 +512,7 @@ def run_audit_coverage(payload: dict | None = None) -> dict:
     indexed_paths: set[Path] = set()
     indexed_dirs: set[Path] = set()
     for r in all_roms:
-        dp = roms.rom_disk_path(r)
+        dp = catalog.rom_disk_path(r)
         if dp.exists():
             try:
                 res = dp.resolve()
@@ -551,7 +550,7 @@ def run_audit_coverage(payload: dict | None = None) -> dict:
                 rel = fp_res.relative_to(master_resolved).as_posix()
                 parts = rel.split("/")
                 top_plat = parts[0] if len(parts) > 1 else ""
-                if plat_cfg and top_plat and not roms.platform_in_step_a(top_plat, plat_cfg):
+                if plat_cfg and top_plat and not catalog.platform_in_step_a(top_plat, plat_cfg):
                     continue
                 loc = "/".join(parts[:-1]) if len(parts) > 1 else "."
                 unindexed_lines.append(f"[{loc}] {parts[-1]}")
@@ -627,7 +626,7 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
     all_roms = romm_client.fetch_all_roms()
     detail_cache: dict[int, dict] = {}
 
-    discovered = roms.discover_arcade_sources()
+    discovered = catalog.discover_arcade_sources()
     def_a, def_b = _default_arcade_groups(discovered)
 
     raw_a = opts.get("sources_a")
@@ -651,11 +650,11 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
     titles_a: dict[str, list[dict]] = {}
     titles_b: dict[str, list[dict]] = {}
     for r in roms_a:
-        nt = _normalize_editorial_title(tools.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
+        nt = _normalize_editorial_title(catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
         if nt and len(nt) >= 3:
             titles_a.setdefault(nt, []).append(r)
     for r in roms_b:
-        nt = _normalize_editorial_title(tools.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
+        nt = _normalize_editorial_title(catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
         if nt and len(nt) >= 3:
             titles_b.setdefault(nt, []).append(r)
 
@@ -667,7 +666,7 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
         if fn in fnames_b:
             continue
         a_minus_b.append(r)
-        nt = _normalize_editorial_title(tools.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
+        nt = _normalize_editorial_title(catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
         alt_hits = titles_b.get(nt, []) if nt else []
         note = ""
         if alt_hits:
@@ -682,7 +681,7 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
         if fn in fnames_a:
             continue
         b_minus_a.append(r)
-        nt = _normalize_editorial_title(tools.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
+        nt = _normalize_editorial_title(catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache), strip_editions=False)
         alt_hits = titles_a.get(nt, []) if nt else []
         note = ""
         if alt_hits:
@@ -729,7 +728,7 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
     # 5. Subfolder category mismatches between Set A and Set B (e.g. arcade vs cps1)
     def _norm_arcade_cat(r: dict) -> str:
         pslug = (r.get("platform_slug") or "").strip().lower()
-        sub = tools.extract_subfolder(r).lower()
+        sub = catalog.extract_subfolder(r).lower()
         if pslug in ("neogeomvs", "neogeoaes"):
             return "neogeo"
         if pslug in ("mame", "mame-advmame"):
@@ -770,7 +769,7 @@ def run_audit_arcade(payload: dict | None = None) -> dict:
     health_roms: list[dict] = []
     for r in union_roms:
         fn = (r.get("fs_name") or "").strip().lower()
-        dp = roms.rom_disk_path(r)
+        dp = catalog.rom_disk_path(r)
         issue = ""
         if fn in KNOWN_ARCADE_BIOS_ZIPS:
             issue = "known arcade BIOS archive indexed as ROM"
@@ -888,7 +887,7 @@ def run_audit_duplicates(payload: dict | None = None) -> dict:
     if plat_cfg is not None:
         scoped_roms = [
             r for r in scoped_roms
-            if roms.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)
+            if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)
         ]
 
     detail_cache: dict[int, dict] = {}
@@ -905,7 +904,7 @@ def run_audit_duplicates(payload: dict | None = None) -> dict:
         pslug = (r.get("platform_slug") or "").strip().lower()
         if not pslug or pslug in config.ARCADE_PLATFORMS_SET:
             continue
-        raw_base = (r.get("fs_name_no_tags") or "").strip() or tools.resolve_game_title(
+        raw_base = (r.get("fs_name_no_tags") or "").strip() or catalog.resolve_game_title(
             r, western_only=True, detail_cache=detail_cache
         )
         key = _normalize_editorial_title(
@@ -997,7 +996,7 @@ def run_audit_duplicates(payload: dict | None = None) -> dict:
         is_arc = pslug in config.ARCADE_PLATFORMS_SET
         if is_arc and not compare_arcade_vs_console:
             continue
-        title = tools.resolve_game_title(r, western_only=True, detail_cache=detail_cache)
+        title = catalog.resolve_game_title(r, western_only=True, detail_cache=detail_cache)
         key = _normalize_editorial_title(title, strip_editions=strip_editions, strip_patches=detect_patch_pairs)
         if key and len(key) >= 3:
             cross_groups.setdefault(key, []).append(r)
@@ -1015,9 +1014,9 @@ def run_audit_duplicates(payload: dict | None = None) -> dict:
         })
         if len(buckets) < 2:
             continue
-        deduped_grp = tools.dedupe_arcade_editorial(grp) if compare_arcade_vs_console else grp
+        deduped_grp = catalog.dedupe_arcade_editorial(grp) if compare_arcade_vs_console else grp
         cross_clusters += 1
-        sample_title = tools.resolve_game_title(deduped_grp[0], western_only=True, detail_cache=detail_cache)
+        sample_title = catalog.resolve_game_title(deduped_grp[0], western_only=True, detail_cache=detail_cache)
         plats_disp = sorted({(r.get("platform_slug") or "").strip().lower() for r in deduped_grp})
         hdr = f"# === {sample_title} ({len(plats_disp)} platforms: {', '.join(plats_disp)}) ==="
         cross_lines.append(hdr)
@@ -1115,7 +1114,7 @@ def _is_pal_only_rom(rom: dict) -> bool:
 
 def _check_multidisc_health_for_rom(rom: dict) -> str:
     """Check a single ROM's on-disk multi-disc integrity (.m3u targets, .cue targets, flat Disc tags)."""
-    dp = roms.rom_disk_path(rom)
+    dp = catalog.rom_disk_path(rom)
     fn = (rom.get("fs_name") or "").strip()
     if not dp.exists():
         return ""
@@ -1191,7 +1190,7 @@ def run_audit_hygiene(payload: dict | None = None) -> dict:
     if plat_cfg is not None:
         scoped_roms = [
             r for r in scoped_roms
-            if roms.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)
+            if catalog.platform_in_step_a((r.get("platform_slug") or "").strip(), plat_cfg)
         ]
     detail_cache: dict[int, dict] = {}
 

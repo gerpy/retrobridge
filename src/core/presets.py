@@ -34,7 +34,7 @@ _normalizers: dict[str, Callable[[dict], dict]] = {}
 _validators: dict[str, Callable[[dict], dict]] = {}
 
 
-# ---------- Preset Kind Registry (Plugged In by tabs/roms, bios, deploy) ----------
+# ---------- Preset Kind Registry (Plugged In by scripts/project_roms, project_bios, deploy_sftp) ----------
 
 def register_preset_kind(
     kind: str,

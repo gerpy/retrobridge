@@ -1,20 +1,26 @@
+#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RetroBridge Tab — BIOS Projection Engine (RomM API -> MD5-Verified Copies & TSV)
+RetroBridge Script — BIOS Projection Engine (RomM API -> MD5-Verified Copies & TSV)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
 License          : GNU GPL v3.0 or later (see LICENSE)
 """
 
+import argparse
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
+
+_APP_DIR = str(Path(__file__).resolve().parent.parent)
+if _APP_DIR not in sys.path:
+    sys.path.insert(0, _APP_DIR)
 from typing import Callable
 
-from core import config, fs, i18n, logging_store, presets, romm_client
-from tabs import mappings, roms
+from core import catalog, config, fs, i18n, logging_store, mappings, presets, romm_client
 
 
 def normalize_bios_preset(data: dict) -> dict:
@@ -173,7 +179,7 @@ def project_bios_preset(
 
         for fw in firmwares:
             pslug = fw.get("platform_slug") or ""
-            if not pslug or not roms.platform_in_step_a(pslug, plat_cfg):
+            if not pslug or not catalog.platform_in_step_a(pslug, plat_cfg):
                 continue
             fn = (fw.get("file_name") or "").strip()
             if not fn:
@@ -389,3 +395,27 @@ def project_bios_preset(
             "warnings": warnings,
             "errors": errors,
         }
+
+
+def main() -> None:
+    """Run a BIOS projection preset directly from the command line."""
+    from scripts import project_roms
+
+    parser = argparse.ArgumentParser(description="RetroBridge CLI: BIOS projection (MD5-verified API copies).")
+    parser.add_argument("preset_id", help="BIOS preset ID (e.g. project-bios-my-handheld)")
+    parser.add_argument("--apply", action="store_true", help="Apply changes on disk (default: dry-run)")
+    parser.add_argument("--all", action="store_true", help="Print every file line without truncation")
+    parser.add_argument("--lang", default="en", choices=["en", "es", "fr"], help="Report language")
+    args = parser.parse_args()
+
+    config.validate_startup_config()
+    mappings.ensure_mappings_seeded()
+    preset = presets.load_preset(args.preset_id, kind="bios")
+    rep = project_bios_preset(preset, apply=args.apply, lang=args.lang)
+    print(project_roms.format_report_text(rep, max_items=999999 if args.all else 80, lang=args.lang))
+    if rep.get("errors"):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

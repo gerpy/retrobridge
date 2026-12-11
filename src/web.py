@@ -7,7 +7,7 @@ Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
 License          : GNU GPL v3.0 or later (see LICENSE)
 Description      : Serves ui.html, static frontend assets (/static/*), icons,
-                   and routes REST API calls to the modular core/* and tabs/*
+                   and routes REST API calls to the modular core/* and scripts/*
                    packages with optional HTTP Basic Auth.
 """
 
@@ -19,8 +19,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from core import config, fs, i18n, jobs, logging_store, presets, romm_client
-from tabs import bios, curation, deploy, help_docs, maintenance, mappings, roms, tools
+from core import catalog, config, fs, help_docs, i18n, jobs, logging_store, mappings, presets, romm_client
+from scripts import collections_tools, curation_audits, deploy_sftp, health_audit, project_bios, project_roms
 
 HOST = os.environ.get("WEB_HOST", "0.0.0.0")
 PORT = int(os.environ.get("WEB_PORT", "7677"))
@@ -41,7 +41,7 @@ STATIC_MIME = {
 
 # Stateless threaded HTTP request handler routing /api/* endpoints and static UI assets
 class Handler(BaseHTTPRequestHandler):
-    """Thin HTTP request orchestrator delegating business logic to tabs/* modules."""
+    """Thin HTTP request controller delegating business logic to scripts/* and core/* modules."""
 
     def log_message(self, fmt, *args):
         """Format access logs consistently so server.py can capture them."""
@@ -139,19 +139,19 @@ class Handler(BaseHTTPRequestHandler):
             if not p.get("error"):
                 k = p.get("kind")
                 if k == "rom":
-                    item["inventory_exists"] = bool(p.get("target_subdir")) and roms.rom_inventory_tsv_path(
+                    item["inventory_exists"] = bool(p.get("target_subdir")) and project_roms.rom_inventory_tsv_path(
                         config.resolve_rom_target_dir(p["target_subdir"])
                     ).is_file()
                 elif k == "bios":
-                    item["inventory_exists"] = bool(p.get("target_subdir")) and bios.bios_inventory_tsv_path(
+                    item["inventory_exists"] = bool(p.get("target_subdir")) and project_bios.bios_inventory_tsv_path(
                         config.resolve_bios_target_dir(p["target_subdir"])
                     ).is_file()
                 elif k == "deploy":
-                    item["has_password"] = deploy.has_deploy_password(p["id"])
-                    item["subfolders"] = deploy.list_deploy_subfolders(p)
-                    item["effective_excludes"] = deploy.compute_effective_excludes(p)
+                    item["has_password"] = deploy_sftp.has_deploy_password(p["id"])
+                    item["subfolders"] = deploy_sftp.list_deploy_subfolders(p)
+                    item["effective_excludes"] = deploy_sftp.compute_effective_excludes(p)
                     try:
-                        src_dir, _ = deploy.resolve_deploy_source(p)
+                        src_dir, _ = deploy_sftp.resolve_deploy_source(p)
                         item["resolved_source_dir"] = str(src_dir)
                     except Exception:
                         item["resolved_source_dir"] = ""
@@ -178,16 +178,22 @@ class Handler(BaseHTTPRequestHandler):
             "firmwares_by_platform": fw_by_plat,
             "firmware_total": len(firmwares),
             "arcade_platforms": list(config.ARCADE_PLATFORMS),
-            "arcade_sources": roms.discover_arcade_sources(),
+            "arcade_sources": catalog.discover_arcade_sources(),
+            "paths": {
+                "roms_master": str(config.MASTER_DIR),
+                "roms_projections": str(config.PROJECTIONS_DIR),
+                "bios_master": str(config.BIOS_MASTER_DIR),
+                "bios_projections": str(config.BIOS_PROJECTIONS_DIR),
+            },
             "mappings": mappings.list_mappings(),
             "mappings_writable": mappings_writable,
             "mappings_write_msg": mappings_write_msg,
             "protected_dirs": mappings.read_protected_dirs(),
             "presets": enriched_presets,
-            "rclone": deploy.get_rclone_status(),
-            "deploy_exclude_templates": deploy.load_exclude_templates(),
-            "tools_config": tools.load_tools_config(),
-            "audit_meta": maintenance.get_audit_meta(lang),
+            "rclone": deploy_sftp.get_rclone_status(),
+            "deploy_exclude_templates": deploy_sftp.load_exclude_templates(),
+            "tools_config": collections_tools.load_tools_config(),
+            "audit_meta": health_audit.get_audit_meta(lang),
             "active_job": jobs.get_running_job(),
         }
 
@@ -230,11 +236,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/arcade/homonyms":
                 raw_sources = qs.get("sources", [""])[0]
                 src_list = [s for s in raw_sources.split(",") if s.strip()] if raw_sources else None
-                self._send_json(200, {"homonyms": roms.find_arcade_homonyms(src_list)})
+                self._send_json(200, {"homonyms": catalog.find_arcade_homonyms(src_list)})
                 return
             if path == "/api/maintenance/audit":
                 check_id = (qs.get("check", [""])[0] or "").strip() or None
-                self._send_json(200, maintenance.run_health_audit(check_id=check_id, lang=lang))
+                self._send_json(200, health_audit.run_health_audit(check_id=check_id, lang=lang))
                 return
             if path == "/api/maintenance/logs":
                 tail = int(qs.get("tail", ["250"])[0] or "250")
@@ -252,9 +258,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 preset = presets.load_preset(preset_id, kind=req_kind)
                 tsv_path = (
-                    bios.bios_inventory_tsv_path(config.resolve_bios_target_dir(preset["target_subdir"]))
+                    project_bios.bios_inventory_tsv_path(config.resolve_bios_target_dir(preset["target_subdir"]))
                     if req_kind == "bios"
-                    else roms.rom_inventory_tsv_path(config.resolve_rom_target_dir(preset["target_subdir"]))
+                    else project_roms.rom_inventory_tsv_path(config.resolve_rom_target_dir(preset["target_subdir"]))
                 )
                 if not tsv_path.is_file():
                     self._send_json(404, {"error": f"Inventory file not generated yet: {tsv_path.name}"})
@@ -278,7 +284,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(200, snap)
                 return
             if path == "/api/maintenance/status":
-                self._send_json(200, maintenance.get_status())
+                self._send_json(200, health_audit.get_status())
                 return
             if path == "/api/help":
                 self._send_json(200, help_docs.load_help_markdown(lang))
@@ -323,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
                 apply_mode = parts[3] == "apply"
                 req_kind = (qs.get("kind", [""])[0] or "").strip().lower() or None
                 preset = presets.load_preset(preset_id, kind=req_kind)
+                if preset["kind"] == "rom":
+                    fs.ensure_rom_hardlinks_ready()
 
                 mode_tag = "APPLY" if apply_mode else "DRY-RUN"
                 kind_tag = "BIOS" if preset["kind"] == "bios" else "ROMs"
@@ -330,11 +338,11 @@ class Handler(BaseHTTPRequestHandler):
 
                 def _run_proj(on_prog, _reg_proc, is_cancel):
                     rep = (
-                        bios.project_bios_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
+                        project_bios.project_bios_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
                         if preset["kind"] == "bios"
-                        else roms.project_rom_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
+                        else project_roms.project_rom_preset(preset, apply=apply_mode, progress_cb=on_prog, lang=lang, cancel_check=is_cancel)
                     )
-                    rep["report_text"] = roms.format_report_text(rep, max_items=250, lang=lang)
+                    rep["report_text"] = project_roms.format_report_text(rep, max_items=250, lang=lang)
                     return rep
 
                 if qs.get("async", ["0"])[0] == "1":
@@ -356,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/deploy/") and path.endswith("/test"):
                 preset_id = urllib.parse.unquote(path.strip("/").split("/")[2])
                 body = self._read_json()
-                res = deploy.test_sftp_connection(preset_id, endpoint_key=body.get("endpoint"))
+                res = deploy_sftp.test_sftp_connection(preset_id, endpoint_key=body.get("endpoint"))
                 self._send_json(200, res)
                 return
 
@@ -374,7 +382,7 @@ class Handler(BaseHTTPRequestHandler):
                 job_label = f"{mode_tag} SFTP ({sk_tag}) · {dp.get('name') or dp['id']}"
 
                 def _run_deploy(on_prog, reg_proc, is_cancel):
-                    return deploy.run_deploy_sync(
+                    return deploy_sftp.run_deploy_sync(
                         dp["id"],
                         apply=apply_mode,
                         subfolder=sub,
@@ -439,67 +447,67 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/maintenance/cleanup":
                 body = self._read_json()
-                self._send_json(200, maintenance.run_cleanup(force=bool(body.get("force", False))))
+                self._send_json(200, health_audit.run_cleanup(force=bool(body.get("force", False))))
                 return
 
             if path == "/api/tools/config":
                 body = self._read_json()
-                self._send_json(200, {"tools_config": tools.save_tools_config(body)})
+                self._send_json(200, {"tools_config": collections_tools.save_tools_config(body)})
                 return
 
             if path == "/api/tools/collection-builder/preview":
                 body = self._read_json()
-                self._send_json(200, tools.preview_collection_builder(body))
+                self._send_json(200, collections_tools.preview_collection_builder(body))
                 return
 
             if path == "/api/tools/collection-builder/create":
                 body = self._read_json()
-                self._send_json(200, tools.create_collection_from_builder(body))
+                self._send_json(200, collections_tools.create_collection_from_builder(body))
                 return
 
             if path == "/api/tools/collection-importer/preview":
                 body = self._read_json()
-                self._send_json(200, tools.preview_collection_importer(body))
+                self._send_json(200, collections_tools.preview_collection_importer(body))
                 return
 
             if path == "/api/tools/collection-importer/create":
                 body = self._read_json()
-                self._send_json(200, tools.create_collection_from_importer(body))
+                self._send_json(200, collections_tools.create_collection_from_importer(body))
                 return
 
             if path == "/api/tools/curation/coverage":
                 body = self._read_json()
-                self._send_json(200, curation.run_audit_coverage(body))
+                self._send_json(200, curation_audits.run_audit_coverage(body))
                 return
 
             if path == "/api/tools/curation/arcade":
                 body = self._read_json()
-                self._send_json(200, curation.run_audit_arcade(body))
+                self._send_json(200, curation_audits.run_audit_arcade(body))
                 return
 
             if path == "/api/tools/curation/duplicates":
                 body = self._read_json()
-                self._send_json(200, curation.run_audit_duplicates(body))
+                self._send_json(200, curation_audits.run_audit_duplicates(body))
                 return
 
             if path == "/api/tools/curation/hygiene":
                 body = self._read_json()
-                self._send_json(200, curation.run_audit_hygiene(body))
+                self._send_json(200, curation_audits.run_audit_hygiene(body))
                 return
 
             if path == "/api/tools/curation/create-collection":
                 body = self._read_json()
-                self._send_json(200, curation.create_audit_collection(body))
+                self._send_json(200, curation_audits.create_audit_collection(body))
                 return
 
             if path == "/api/tools/rom-lists/export":
                 body = self._read_json()
-                self._send_json(200, tools.build_rom_list_exports(body))
+                self._send_json(200, collections_tools.build_rom_list_exports(body))
                 return
 
             if path == "/api/tools/rom-lists/export-zip":
                 body = self._read_json()
-                zname, zbytes = tools.build_rom_lists_zip(body)
+                zname, zbytes = collections_tools.build_rom_lists_zip(body)
                 self._send_bytes(
                     200,
                     zbytes,
@@ -509,6 +517,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             self._send_json(404, {"error": f"Unknown POST route: {path}"})
+        except fs.HardlinkUnavailableError as exc:
+            self._send_json(
+                422,
+                {
+                    "error": str(exc),
+                    "code": "HARDLINK_UNAVAILABLE",
+                    "diagnostic": exc.diagnostic,
+                },
+            )
         except (fs.TargetBusyError, jobs.JobBusyError) as exc:
             self._send_json(409, {"error": str(exc)})
         except (ValueError, FileNotFoundError, PermissionError) as exc:
@@ -534,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 presets.delete_preset(pid, kind=req_kind)
                 if req_kind == "deploy" or pid.startswith((presets.PREFIX_DEPLOY_ROM, presets.PREFIX_DEPLOY_BIOS)):
-                    deploy.delete_deploy_password(pid)
+                    deploy_sftp.delete_deploy_password(pid)
                 self._send_json(200, {"deleted": pid, "kind": req_kind})
                 return
             if path.startswith("/api/mappings/"):

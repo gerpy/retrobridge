@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RetroBridge Core — Filesystem Helpers, Atomic Writes & Per-Target Mutual Exclusion Locks
+RetroBridge Core — Filesystem Helpers, Atomic Writes, Hardlink Probes & Locks
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
@@ -8,6 +8,7 @@ License          : GNU GPL v3.0 or later (see LICENSE)
 """
 
 import contextlib
+import errno
 import hashlib
 import os
 import threading
@@ -18,6 +19,14 @@ from core import config
 
 class TargetBusyError(RuntimeError):
     """Raised when a projection or SFTP deploy is already running on the same target directory."""
+
+
+class HardlinkUnavailableError(RuntimeError):
+    """Raised when pre-flight verification proves os.link() cannot work between Master and Projections."""
+
+    def __init__(self, message: str, diagnostic: dict):
+        super().__init__(message)
+        self.diagnostic = diagnostic
 
 
 # In-memory map of active target_dir -> operation label preventing concurrent writes
@@ -79,7 +88,11 @@ def scan_temp_files() -> list[Path]:
                 if not item.is_file():
                     continue
                 name = item.name
-                if (name.startswith(".") and name.endswith(".tmp")) or name.startswith(".retrobridge-write-test-") or name.startswith(".retrobridge-hl-test-"):
+                if (
+                    (name.startswith(".") and name.endswith(".tmp"))
+                    or name.startswith(".retrobridge-write-test-")
+                    or name.startswith(".retrobridge-hl-test-")
+                ):
                     found.append(item)
         except OSError:
             pass
@@ -92,7 +105,7 @@ def is_junk_file(path: Path) -> bool:
 
 
 def is_dir_writable(directory: Path) -> tuple[bool, str]:
-    """Test write access inside `directory` without altering permissions (preserves Synology ACLs)."""
+    """Test write access inside `directory` without altering permissions (preserves NAS ACLs)."""
     try:
         directory.mkdir(parents=True, exist_ok=True)
         probe = directory / f".retrobridge-write-test-{os.getpid()}"
@@ -121,7 +134,7 @@ def write_atomic_bytes(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-# ---------- Hardlink, Digest & Directory Cleanup Helpers ----------
+# ---------- Hardlink Probe, Digest & Directory Cleanup Helpers ----------
 
 def same_inode(a: Path, b: Path) -> bool:
     """Return True if two paths refer to the exact same filesystem inode (hardlink check)."""
@@ -130,6 +143,125 @@ def same_inode(a: Path, b: Path) -> bool:
         return sa.st_ino == sb.st_ino and sa.st_dev == sb.st_dev
     except OSError:
         return False
+
+
+def check_rom_hardlinks() -> dict:
+    """Verify that zero-copy os.link() hardlinks actually work between MASTER_DIR and PROJECTIONS_DIR.
+
+    Performs both st_dev comparison and a real os.link() probe against a sample file from
+    MASTER_DIR so separate Docker bind mounts, separate NAS shared folders / Btrfs subvolumes,
+    and permission errors are caught deterministically before projection starts.
+    """
+    master = config.MASTER_DIR
+    proj = config.PROJECTIONS_DIR
+    details: list[str] = []
+    result: dict = {
+        "ok": False,
+        "status": "fail",
+        "reason": "",
+        "master_dir": str(master),
+        "projections_dir": str(proj),
+        "master_dev": None,
+        "projections_dev": None,
+        "details": details,
+        "error": "",
+    }
+
+    if not master.is_dir():
+        msg = f"ROMs Master directory not found: {master}"
+        details.append(msg)
+        result["reason"] = "master_missing"
+        result["error"] = msg
+        return result
+
+    try:
+        proj.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        msg = f"Cannot create/access ROMs Projections directory ({proj}): {exc}"
+        details.append(msg)
+        result["reason"] = "projections_unwritable"
+        result["error"] = msg
+        return result
+
+    try:
+        dev_m = master.stat().st_dev
+        dev_p = proj.stat().st_dev
+        result["master_dev"] = dev_m
+        result["projections_dev"] = dev_p
+        details.append(f"Master ({master}) st_dev={dev_m} | Projections ({proj}) st_dev={dev_p}")
+    except OSError as exc:
+        msg = f"Unable to stat Master/Projections directories: {exc}"
+        details.append(msg)
+        result["reason"] = "stat_error"
+        result["error"] = msg
+        return result
+
+    if dev_m != dev_p:
+        msg = (
+            f"Different filesystems or NAS subvolumes detected (Master st_dev={dev_m} != "
+            f"Projections st_dev={dev_p}). Zero-copy hardlinks require both folders on the "
+            "same filesystem / shared folder and mounted under a single Docker volume."
+        )
+        details.append(msg)
+        result["reason"] = "cross_device"
+        result["error"] = msg
+        return result
+
+    sample = next((f for f in master.rglob("*") if f.is_file() and not is_junk_file(f)), None)
+    if sample is None:
+        details.append(f"No sample ROM file found in {master} to probe os.link().")
+        result["ok"] = True
+        result["status"] = "warn"
+        result["reason"] = "empty_master"
+        return result
+
+    probe = proj / f".retrobridge-hl-test-{os.getpid()}-{threading.get_ident()}"
+    try:
+        if probe.exists():
+            probe.unlink()
+        os.link(sample, probe)
+        same = same_inode(sample, probe)
+        probe.unlink()
+        if same:
+            details.append(f"os.link() succeeded with shared inode ({sample.name}).")
+            result["ok"] = True
+            result["status"] = "ok"
+            result["reason"] = "ok"
+            return result
+        msg = "os.link() created a file with a different inode (filesystem does not share hardlink inodes)."
+        details.append(msg)
+        result["reason"] = "different_inode"
+        result["error"] = msg
+        return result
+    except OSError as exc:
+        try:
+            if probe.exists():
+                probe.unlink()
+        except OSError:
+            pass
+        if exc.errno == errno.EXDEV:
+            result["reason"] = "cross_device"
+            msg = (
+                f"os.link() failed with EXDEV (cross-device link): {exc}. "
+                "Master and Projections are on different mount points, Docker volumes, or NAS Btrfs shared folders."
+            )
+        elif exc.errno in (errno.EACCES, errno.EPERM):
+            result["reason"] = "permission_denied"
+            msg = f"os.link() failed with permission error: {exc}. Verify PUID:PGID matches RomM and NAS ACLs."
+        else:
+            result["reason"] = "link_failed"
+            msg = f"os.link() failed: {exc}"
+        details.append(msg)
+        result["error"] = msg
+        return result
+
+
+def ensure_rom_hardlinks_ready() -> dict:
+    """Run check_rom_hardlinks() and raise HardlinkUnavailableError if hardlinks cannot work."""
+    diag = check_rom_hardlinks()
+    if diag["status"] == "fail":
+        raise HardlinkUnavailableError(diag["error"] or "Hardlinks unavailable between ROMs Master and Projections.", diag)
+    return diag
 
 
 def file_md5(path: Path) -> str:

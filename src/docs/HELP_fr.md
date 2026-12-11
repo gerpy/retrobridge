@@ -1,6 +1,6 @@
 # RetroBridge — Guide d'utilisation
 
-Version 0.9.3 · Licence : [GPL-3.0](https://github.com/gerpy/retrobridge/blob/main/LICENSE) · Auteur / Crédits : **Tokumeino** *(vibe-coded with Gemini)*
+Version 0.9.4 · Licence : [GPL-3.0](https://github.com/gerpy/retrobridge/blob/main/LICENSE) · Auteur / Crédits : **Tokumeino** *(vibe-coded with Gemini)*
 
 ---
 
@@ -16,7 +16,7 @@ RetroBridge fait le lien entre votre bibliothèque centrale **RomM** sur NAS et 
 
 ---
 
-## 2. Fonctionnalités (v0.9.3)
+## 2. Fonctionnalités (v0.9.4)
 
 - **Architecture légère sans base de données :** presets stockés à plat en JSON (`/data/presets/`), secrets isolés (`/data/`), Python 3.12 stdlib pur + `rclone`, zéro copie de ROMs grâce aux hardlinks sur le même volume.
 - **Compatibilité native RomM `>= 5.5.2` :** prise en charge directe des familles d'émulateurs arcade (`fbneo`, `fba`, `mame`, `mame-advmame`, `neogeomvs`, `neogeoaes`, `arcade`), lecture allégée du catalogue (`with_provider_metadata=false`) et contrôle de version minimal dans l'audit.
@@ -38,7 +38,7 @@ RetroBridge fait le lien entre votre bibliothèque centrale **RomM** sur NAS et 
 
 - **Serveur RomM `>= 5.5.2`** ([romm.app](https://romm.app) · [GitHub rommapp/romm](https://github.com/rommapp/romm)) joignable depuis le conteneur (`ROMM_URL` dans `.env`) avec un **Client API Token** (`platforms.read`, `roms.read`, `firmware.read`, `collections.read`, plus `collections.write` si vous créez des collections depuis Outils ou Audits).
 - **Arborescence arcade multi-plateformes (si vous séparez CPS1/2/3, Neo Geo, MAME, etc.) :** RomM `5.5+` classe l'arcade par famille d'émulateurs (`fbneo`, `fba`, `mame`, `neogeomvs`) et ne reconnaît plus `cps1`/`cps2`/`cps3` comme plateformes séparées. Pour conserver des sous-dossiers par système tout en les faisant scanner proprement par RomM, **vous devez déclarer les modèles multi-niveaux `filesystem.structure` dans le `config.yml` de RomM** — voir l'**Annexe A** en fin de guide.
-- **Volume partagé pour les hardlinks ROMs :** `ROMs/Master` et `ROMs/Projections` doivent être montés sur le même système de fichiers (`/roms`) afin que `os.link()` fonctionne sans copie. *(Les BIOS sont copiés via l'API RomM et ne reposent pas sur les hardlinks.)*
+- **Volume partagé pour les hardlinks ROMs (noms de dossiers libres) :** configurez `ROMS_ROOT_PATH` + `ROMS_MASTER_SUBDIR` et `ROMS_PROJECTIONS_SUBDIR` dans `.env` (les dossiers n'ont plus besoin de s'appeler `Master` ou `Projections`, mais doivent résider sur le même système de fichiers / dossier partagé NAS pour que `os.link()` fonctionne — vérifié automatiquement avant chaque projection ROM). *(Les BIOS sont copiés via l'API RomM et utilisent deux chemins indépendants : `BIOS_MASTER_PATH` et `BIOS_PROJECTIONS_PATH`.)*
 - **Serveur SSH / SFTP actif sur chaque console** pour le déploiement (et optionnellement **Tailscale** cloisonné pour le déploiement hors domicile) — voir l'**Annexe B**.
 
 ---
@@ -194,11 +194,13 @@ filesystem:
 
 ### Annexe D — Exécution en ligne de commande (CLI / cron)
 
-Le wrapper `/scripts/project.py` permet d'automatiser les projections et l'audit depuis SSH ou le planificateur de tâches du NAS :
+Utilisez `/scripts/project.py` (lanceur unifié) ou appelez directement chaque script métier depuis SSH ou le planificateur de tâches du NAS :
 
 ```bash
-docker exec retrobridge python3 /scripts/project.py --audit --lang fr
+docker exec retrobridge python3 /scripts/health_audit.py --lang fr
 docker exec retrobridge python3 /scripts/project.py --list
-docker exec retrobridge python3 /scripts/project.py project-rom-my-handheld --lang fr
-docker exec retrobridge python3 /scripts/project.py project-rom-my-handheld --apply --lang fr
+docker exec retrobridge python3 /scripts/project_roms.py project-rom-my-handheld --lang fr
+docker exec retrobridge python3 /scripts/project_roms.py project-rom-my-handheld --apply --lang fr
+docker exec retrobridge python3 /scripts/project_bios.py project-bios-my-handheld --apply --lang fr
+docker exec retrobridge python3 /scripts/deploy_sftp.py deploy-rom-my-handheld --test
 ```

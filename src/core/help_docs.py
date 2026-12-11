@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RetroBridge Tab — Multilingual Help Documentation Loader (EN / ES / FR)
+RetroBridge Core — Multilingual Help Documentation Loader (EN / ES / FR)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
@@ -11,7 +11,7 @@ from core import config, i18n
 
 
 def load_help_markdown(lang: str = "en") -> dict:
-    """Load the localized HELP_<lang>.md document from app/docs/ with English fallback."""
+    """Load the localized HELP_<lang>.md document from src/docs/ with English fallback."""
     l = i18n.norm_lang(lang)
     help_path = config.DOCS_DIR / f"HELP_{l}.md"
     if not help_path.is_file():

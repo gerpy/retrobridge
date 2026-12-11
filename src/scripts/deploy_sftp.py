@@ -1,6 +1,7 @@
+#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-RetroBridge Tab — SFTP Deployment Engine (rclone Push)
+RetroBridge Script — SFTP Deployment Engine (rclone Push)
 
 Author / Credits : Tokumeino (vibe-coded with Gemini)
 Date             : 12/2026
@@ -15,16 +16,21 @@ Description      : Pushes projected ROM or BIOS folders from the NAS to Linux
                      - Structured --use-json-log --stats 1s parsing & clean cancellation
 """
 
+import argparse
 import json
 import os
 import shutil
 import subprocess
 import time
+import sys
 from pathlib import Path
+
+_APP_DIR = str(Path(__file__).resolve().parent.parent)
+if _APP_DIR not in sys.path:
+    sys.path.insert(0, _APP_DIR)
 from typing import Callable
 
-from core import config, fs, i18n, logging_store, presets
-from tabs import mappings
+from core import config, fs, i18n, logging_store, mappings, presets
 
 # Always excluded from every rclone Push (never propagated to or deleted from consoles)
 SYSTEM_EXCLUDES = [
@@ -39,7 +45,7 @@ SYSTEM_EXCLUDES = [
 ]
 
 def load_exclude_templates() -> dict[str, dict]:
-    """Load editable per-OS rclone exclusion templates from app/config/deploy-templates.json."""
+    """Load editable per-OS rclone exclusion templates from src/config/deploy-templates.json."""
     path = config.DEPLOY_TEMPLATES_FILE
     if not path.is_file():
         return {}
@@ -794,3 +800,38 @@ def format_deploy_report(rep: dict, max_items: int = 120, lang: str = "en") -> s
         if len(items) > max_items:
             lines.append(f"  ... (+{len(items) - max_items})")
     return "\n".join(lines)
+
+
+def main() -> None:
+    """Test or execute an SFTP deployment preset directly from the command line."""
+    from scripts import project_bios, project_roms  # noqa: F401 - register rom/bios preset kinds
+
+    parser = argparse.ArgumentParser(description="RetroBridge CLI: SFTP deployment via rclone.")
+    parser.add_argument("preset_id", help="Deploy preset ID (e.g. deploy-rom-my-handheld)")
+    parser.add_argument("--test", action="store_true", help="Test SFTP connectivity only")
+    parser.add_argument("--push", action="store_true", help="Execute live push (default: --dry-run)")
+    parser.add_argument("--endpoint", choices=["primary", "secondary"], default=None, help="Override active endpoint")
+    parser.add_argument("--subfolder", default="", help="Restrict push to a single system subfolder")
+    parser.add_argument("--lang", default="en", choices=["en", "es", "fr"], help="Report language")
+    args = parser.parse_args()
+
+    config.validate_startup_config()
+    if args.test:
+        res = test_sftp_connection(args.preset_id, endpoint_key=args.endpoint)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        sys.exit(0 if res.get("ok") else 1)
+
+    rep = run_deploy_sync(
+        args.preset_id,
+        apply=args.push,
+        subfolder=args.subfolder,
+        endpoint_key=args.endpoint,
+        lang=args.lang,
+    )
+    print(rep.get("report_text") or json.dumps(rep.get("summary", {}), indent=2))
+    if rep.get("errors"):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

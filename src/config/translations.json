@@ -105,7 +105,6 @@
       "confirmRomDel": "Previously projected ROMs no longer matching your rules WILL BE DELETED from the target folder (originals in Master/ are never touched).",
       "confirmRomPrune": "Strict pruning is ENABLED: unmanaged ROM files inside managed system folders will also be deleted.",
       "confirmRomTitle": "Confirm ROMs Projection (Apply)",
-      "connecting": "Connecting RomM…",
       "copyBtn": "Copy",
       "copySuffix": "Copy",
       "curActionableBadge": "{n} RomM ROM(s) ready",
@@ -513,7 +512,14 @@
       "toolZipDownloaded": "Downloaded ZIP archive",
       "toolsSidebarTitle": "Collections & Lists",
       "uncheckAll": "Uncheck all",
-      "viewBtn": "View"
+      "viewBtn": "View",
+      "modalCloseBtn": "Close",
+      "hlErrModalTitle": "Hardlinks unavailable (ROMs Master / Projections)",
+      "hlErrModalBanner": "ROM projection was stopped because zero-copy hardlinks (os.link) failed between your ROMs Master and Projections folders.",
+      "hlErrHintSameFs": "Place both ROMs Master and Projections on the same host filesystem / NAS shared folder (on Synology Btrfs, two separate shared folders under /volume1 are distinct subvolumes and cannot hardlink).",
+      "hlErrHintSingleMount": "Mount one shared parent volume in .env (ROMS_ROOT_PATH) and set ROMS_MASTER_SUBDIR / ROMS_PROJECTIONS_SUBDIR rather than two separate Docker bind mounts.",
+      "hlErrHintPuid": "Verify PUID:PGID matches your RomM container user so RetroBridge can read Master and write to Projections.",
+      "hlErrHintAudit": "After updating .env and restarting Docker, run Maintenance -> Run full audit to confirm hardlinks are OK."
     },
     "backend": {
       "audit_arc_desc": "Checks Master/fbneo, Master/fba, Master/mame, Master/neogeomvs, and homonyms.",
@@ -700,7 +706,6 @@
       "confirmRomDel": "Las ROMs proyectadas anteriormente que ya no coincidan SERÁN ELIMINADAS de la carpeta destino (los originales en Master/ nunca se tocan).",
       "confirmRomPrune": "Poda estricta ACTIVADA: los archivos no gestionados en carpetas de sistema también se eliminarán.",
       "confirmRomTitle": "Confirmar proyección de ROMs (Aplicar)",
-      "connecting": "Conectando con RomM…",
       "copyBtn": "Copiar",
       "copySuffix": "Copia",
       "curActionableBadge": "{n} ROM(s) RomM listas",
@@ -1108,7 +1113,14 @@
       "toolZipDownloaded": "Archivo ZIP descargado",
       "toolsSidebarTitle": "Colecciones y listas",
       "uncheckAll": "Desmarcar todo",
-      "viewBtn": "Ver"
+      "viewBtn": "Ver",
+      "modalCloseBtn": "Cerrar",
+      "hlErrModalTitle": "Hardlinks no disponibles (ROMs Master / Projections)",
+      "hlErrModalBanner": "La proyección de ROMs se detuvo porque los hardlinks sin copia (os.link) fallaron entre sus carpetas de ROMs Master y Projections.",
+      "hlErrHintSameFs": "Coloque ambas carpetas en el mismo sistema de archivos o carpeta compartida del NAS (en Synology Btrfs, dos carpetas compartidas distintas bajo /volume1 son subvolúmenes separados y no admiten hardlinks).",
+      "hlErrHintSingleMount": "Monte un único volumen padre en .env (ROMS_ROOT_PATH) y defina ROMS_MASTER_SUBDIR / ROMS_PROJECTIONS_SUBDIR en lugar de dos montajes Docker separados.",
+      "hlErrHintPuid": "Compruebe que PUID:PGID coincide con el usuario de su contenedor RomM para leer Master y escribir en Projections.",
+      "hlErrHintAudit": "Tras actualizar .env y reiniciar Docker, ejecute Mantenimiento -> Ejecutar auditoría completa para validar los hardlinks."
     },
     "backend": {
       "audit_arc_desc": "Comprueba Master/fbneo, Master/fba, Master/mame, Master/neogeomvs y homónimos.",
@@ -1295,7 +1307,6 @@
       "confirmRomDel": "Les ROMs précédemment projetées qui ne correspondent plus aux règles VONT ÊTRE SUPPRIMÉES du dossier cible (les originaux dans Master/ ne sont jamais touchés).",
       "confirmRomPrune": "Suppression stricte ACTIVÉE : les fichiers non gérés présents dans les dossiers systèmes gérés seront aussi supprimés.",
       "confirmRomTitle": "Confirmer l'application ROMs",
-      "connecting": "Connexion RomM…",
       "copyBtn": "Copier",
       "copySuffix": "Copie",
       "curActionableBadge": "{n} ROM(s) RomM prêtes",
@@ -1703,7 +1714,14 @@
       "toolZipDownloaded": "Archive ZIP téléchargée",
       "toolsSidebarTitle": "Collections & listes",
       "uncheckAll": "Tout décocher",
-      "viewBtn": "Voir"
+      "viewBtn": "Voir",
+      "modalCloseBtn": "Fermer",
+      "hlErrModalTitle": "Liens physiques impossibles (ROMs Master / Projections)",
+      "hlErrModalBanner": "La projection ROMs a été interrompue car les liens physiques zéro copie (os.link) ont échoué entre vos dossiers ROMs Master et Projections.",
+      "hlErrHintSameFs": "Placez les deux dossiers sur le même système de fichiers / dossier partagé NAS (sur Synology Btrfs, deux dossiers partagés distincts sous /volume1 sont deux sous-volumes séparés qui interdisent les hardlinks).",
+      "hlErrHintSingleMount": "Montez un seul volume parent dans .env (ROMS_ROOT_PATH) avec ROMS_MASTER_SUBDIR et ROMS_PROJECTIONS_SUBDIR plutôt que deux montages Docker séparés.",
+      "hlErrHintPuid": "Vérifiez que PUID:PGID correspond à l’utilisateur de votre conteneur RomM pour lire Master et écrire dans Projections.",
+      "hlErrHintAudit": "Après avoir corrigé .env et redémarré Docker, lancez Maintenance -> Lancer l’audit complet pour confirmer que les hardlinks fonctionnent."
     },
     "backend": {
       "audit_arc_desc": "Contrôle Master/fbneo, Master/fba, Master/mame, Master/neogeomvs et homonymes.",

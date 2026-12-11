@@ -1,6 +1,7 @@
-# RetroBridge v0.9.3 — Production Docker Compose Definition
+# RetroBridge v0.9.4 — Production Docker Compose Definition
 # Author / Credits : Tokumeino (vibe-coded with Gemini)
 # Date             : 12/2026
+# License          : GNU GPL v3.0 or later (see LICENSE)
 #
 # Quick start:
 #   1. cp .env.template .env
@@ -10,7 +11,7 @@
 services:
   retrobridge:
     build: .
-    image: retrobridge:0.9.3
+    image: retrobridge:0.9.4
     container_name: retrobridge
     restart: unless-stopped
     # Match the UID:GID used by your RomM container (check with: docker exec romm id)
@@ -22,7 +23,10 @@ services:
       - ROMM_URL=${ROMM_URL:?ROMM_URL must be set in .env}
       - ROMM_API_TOKEN=${ROMM_API_TOKEN:?ROMM_API_TOKEN must be set in .env}
       - ROMS_ROOT=/roms
-      - BIOS_ROOT=/bios
+      - ROMS_MASTER_SUBDIR=${ROMS_MASTER_SUBDIR:-Master}
+      - ROMS_PROJECTIONS_SUBDIR=${ROMS_PROJECTIONS_SUBDIR:-Projections}
+      - BIOS_MASTER_DIR=/bios/master
+      - BIOS_PROJECTIONS_DIR=/bios/projections
       - DATA_DIR=/data
       - WEB_PORT=7677
       - DASHBOARD_USER=${DASHBOARD_USER:-}
@@ -33,10 +37,12 @@ services:
     volumes:
       # Single persistent volume for presets, editable mappings, secrets, config, and logs
       - ${DATA_PATH:-./data}:/data
-      # Single mount for ROMs/Master + ROMs/Projections (required for zero-copy hardlinks)
-      - ${ROMS_PATH:?ROMS_PATH must be set in .env}:/roms
-      # Single mount for BIOS/Master (RomM) + BIOS/Projections/<Target> (RetroBridge copies)
-      - ${BIOS_PATH:?BIOS_PATH must be set in .env}:/bios
+      # Single parent mount for ROMs Master + Projections (required for zero-copy hardlinks;
+      # supports legacy ROMS_PATH fallback for smooth upgrades)
+      - ${ROMS_ROOT_PATH:-${ROMS_PATH:?ROMS_ROOT_PATH must be set in .env}}:/roms
+      # Independent host paths for BIOS Master (read-only) and BIOS Projections (API copies)
+      - ${BIOS_MASTER_PATH:?BIOS_MASTER_PATH must be set in .env}:/bios/master:ro
+      - ${BIOS_PROJECTIONS_PATH:?BIOS_PROJECTIONS_PATH must be set in .env}:/bios/projections
     networks:
       - romm-net
 
